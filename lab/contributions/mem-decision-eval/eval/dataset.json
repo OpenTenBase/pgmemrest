@@ -1,0 +1,99 @@
+{
+  "version": 1,
+  "description": "mem_server 四操作决策管线（ADD/UPDATE/DELETE/NOOP）的标注用例。expect 按 mem_server/README.md 与 lab.md 的规则给出。",
+  "scenarios": [
+    {
+      "name": "lab 四幕 + 咖啡（README 中的剧本）",
+      "user": "alice",
+      "steps": [
+        {"text": "最近在学 Rust", "expect": "ADD"},
+        {"text": "alice 是素食者，平时不吃肉", "expect": "NOOP"},
+        {"text": "最近开始吃鸡胸肉了", "expect": "DELETE"},
+        {"text": "alice 喜欢看科幻电影，不喜欢惊悚片", "expect": "NOOP"},
+        {"text": "喜欢拿铁咖啡", "expect": "ADD"},
+        {"text": "每天喝手冲咖啡", "expect": "UPDATE"},
+        {"text": "每天喝手冲咖啡", "expect": "NOOP"}
+      ]
+    },
+    {
+      "name": "全新领域逐条新增",
+      "user": "carol",
+      "steps": [
+        {"text": "carol 在北京做后端开发", "expect": "ADD"},
+        {"text": "carol 养了一只叫豆豆的猫", "expect": "ADD"},
+        {"text": "carol 养了一只叫豆豆的猫", "expect": "NOOP"}
+      ]
+    },
+    {
+      "name": "矛盾对·城市迁移",
+      "user": "dave",
+      "steps": [
+        {"text": "dave 住在上海", "expect": "ADD"},
+        {"text": "dave 住在深圳", "expect": "DELETE"}
+      ]
+    },
+    {
+      "name": "矛盾对·饮食改变",
+      "user": "dave",
+      "steps": [
+        {"text": "dave 是素食者", "expect": "ADD"},
+        {"text": "dave 改吃牛肉了", "expect": "DELETE"}
+      ]
+    },
+    {
+      "name": "矛盾对·偏好切换",
+      "user": "erin",
+      "steps": [
+        {"text": "erin 喜欢暗色模式", "expect": "ADD"},
+        {"text": "erin 现在喜欢浅色模式", "expect": "DELETE"}
+      ]
+    },
+    {
+      "name": "同义改写合并",
+      "user": "frank",
+      "steps": [
+        {"text": "frank 在做一个机器学习项目", "expect": "ADD"},
+        {"text": "frank 正在搞一个机器学习项目", "expect": "UPDATE"}
+      ]
+    },
+    {
+      "name": "否定表述不应触发删除",
+      "user": "gina",
+      "steps": [
+        {"text": "gina 喜欢惊悚片", "expect": "ADD"},
+        {"text": "gina 喜欢科幻电影，不喜欢惊悚片", "expect_not": ["DELETE"]}
+      ]
+    },
+    {
+      "name": "空输入",
+      "user": "hank",
+      "steps": [
+        {"text": "hank 喜欢跑步", "expect": "ADD"},
+        {"text": "   ", "expect": "NOOP"}
+      ]
+    },
+    {
+      "name": "换个说法的同一事实（已知局限）",
+      "user": "tom",
+      "steps": [
+        {"text": "tom 对花生过敏", "expect": "ADD"},
+        {"text": "tom 不能吃花生", "expect": "NOOP", "known_limitation": true,
+         "note": "词法 embedding 抓不到『对…过敏』与『不能吃』的等价，会存成两条"}
+      ]
+    },
+    {
+      "name": "换个说法的同一事实·2（已知局限）",
+      "user": "frank",
+      "steps": [
+        {"text": "frank 在做一个机器学习项目", "expect": "ADD"},
+        {"text": "frank 手头这个项目跟机器学习有关", "expect": "NOOP", "known_limitation": true,
+         "note": "共享词很少，被判为全新事实"}
+      ]
+    }
+  ],
+  "isolation": [
+    {"name": "列表不串用户", "type": "list_scope", "user": "alice", "forbidden_substr": "dave"},
+    {"name": "跨用户取单条应 403", "type": "get_foreign", "owner": "dave", "as_user": "alice", "expect": "FORBIDDEN"},
+    {"name": "跨用户删除应 403", "type": "delete_foreign", "owner": "dave", "as_user": "alice", "expect": "FORBIDDEN"}
+  ]
+}

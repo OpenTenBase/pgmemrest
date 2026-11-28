@@ -1,0 +1,59 @@
+mem_server 四操作决策评测  数据集 v1
+==================================================================
+
+[PASS] lab 四幕 + 咖啡（README 中的剧本）
+  ok   1. ADD    期望 ADD            最近在学 Rust
+  ok   2. NOOP   期望 NOOP           alice 是素食者，平时不吃肉 sim=1.000
+  ok   3. DELETE 期望 DELETE         最近开始吃鸡胸肉了 sim=0.850
+  ok   4. NOOP   期望 NOOP           alice 喜欢看科幻电影，不喜欢惊悚片 sim=1.000
+  ok   5. ADD    期望 ADD            喜欢拿铁咖啡
+  ok   6. UPDATE 期望 UPDATE         每天喝手冲咖啡 sim=0.900
+  ok   7. NOOP   期望 NOOP           每天喝手冲咖啡 sim=1.000
+
+[PASS] 全新领域逐条新增
+  ok   1. ADD    期望 ADD            carol 在北京做后端开发
+  ok   2. ADD    期望 ADD            carol 养了一只叫豆豆的猫
+  ok   3. NOOP   期望 NOOP           carol 养了一只叫豆豆的猫 sim=1.000
+
+[PASS] 矛盾对·城市迁移
+  ok   1. ADD    期望 ADD            dave 住在上海
+  ok   2. DELETE 期望 DELETE         dave 住在深圳 sim=0.707
+
+[PASS] 矛盾对·饮食改变
+  ok   1. ADD    期望 ADD            dave 是素食者
+  ok   2. DELETE 期望 DELETE         dave 改吃牛肉了 sim=0.354
+
+[PASS] 矛盾对·偏好切换
+  ok   1. ADD    期望 ADD            erin 喜欢暗色模式
+  ok   2. DELETE 期望 DELETE         erin 现在喜欢浅色模式 sim=0.866
+
+[PASS] 同义改写合并
+  ok   1. ADD    期望 ADD            frank 在做一个机器学习项目
+  ok   2. UPDATE 期望 UPDATE         frank 正在搞一个机器学习项目 sim=0.922
+
+[PASS] 否定表述不应触发删除
+  ok   1. ADD    期望 ADD            gina 喜欢惊悚片
+  ok   2. NOOP   期望 not in ['DELETE'] gina 喜欢科幻电影，不喜欢惊悚片 sim=1.000
+
+[PASS] 空输入
+  ok   1. ADD    期望 ADD            hank 喜欢跑步
+  ok   2. NOOP   期望 NOOP              
+
+[FAIL] 换个说法的同一事实（已知局限）
+  ok   1. ADD    期望 ADD            tom 对花生过敏
+  局限   2. ADD    期望 NOOP           tom 不能吃花生
+
+[FAIL] 换个说法的同一事实·2（已知局限）
+  ok   1. ADD    期望 ADD            frank 在做一个机器学习项目
+  局限   2. ADD    期望 NOOP           frank 手头这个项目跟机器学习有关
+
+跨用户隔离
+  ok   列表不串用户（3 条记忆）
+  ok   跨用户取单条应 403（get_one -> 'FORBIDDEN'）
+  ok   跨用户删除应 403（delete_one -> 'FORBIDDEN'）
+
+==================================================================
+决策用例 26：通过 24，失败 2（已知局限 2，非预期 0）
+隔离检查 3：通过 3，失败 0
+决策分布：ADD=14  DELETE=4  NOOP=6  UPDATE=2
+总体通过率：93.1%
