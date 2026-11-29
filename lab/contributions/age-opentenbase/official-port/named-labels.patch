@@ -1,0 +1,175 @@
+diff --git a/src/backend/catalog/ag_label.c b/src/backend/catalog/ag_label.c
+index 908796b..147df81 100644
+--- a/src/backend/catalog/ag_label.c
++++ b/src/backend/catalog/ag_label.c
+@@ -207,6 +207,11 @@ Datum _label_name(PG_FUNCTION_ARGS)
+     label_id = (int32)(((uint64)AG_GETARG_GRAPHID(1)) >> ENTRY_ID_BITS);
+ 
+     label_cache = search_label_graph_id_cache(graph, label_id);
++    if (label_cache == NULL)
++        ereport(ERROR,
++                (errcode(ERRCODE_UNDEFINED_OBJECT),
++                 errmsg("no label %u in local graph catalog for graph OID %u",
++                        label_id, graph)));
+ 
+     label_name = NameStr(label_cache->name);
+ 
+diff --git a/src/backend/parser/cypher_clause.c b/src/backend/parser/cypher_clause.c
+index 01d9cfe..49056dc 100644
+--- a/src/backend/parser/cypher_clause.c
++++ b/src/backend/parser/cypher_clause.c
+@@ -24,10 +24,13 @@
+ 
+ #include "postgres.h"
+ 
++#include "catalog/pg_operator.h"
+ #include "catalog/pg_type.h"
+ #include "miscadmin.h"
+ #include "nodes/nodeFuncs.h"
++#include "optimizer/clauses.h"
+ #include "optimizer/var.h"
++#include "utils/lsyscache.h"
+ #include "utils/rel.h"
+ #include "parser/parse_clause.h"
+ #include "parser/parse_coerce.h"
+@@ -5078,17 +5081,66 @@ static Expr *transform_cypher_node(cypher_parsestate *cpstate,
+     return expr;
+ }
+ 
++/*
++ * Named label scans already tell us the expected label. Carry that name with
++ * the plan so the data node can build agtype values from the matching graphid.
++ * Retain the catalog lookup for other IDs returned via table inheritance.
++ */
++static Expr *make_label_name_expr(cypher_parsestate *cpstate, RangeTblEntry *rte,
++                                  Node *id)
++{
++    Oid name_func = get_ag_func_oid("_label_name", 2, OIDOID, GRAPHIDOID);
++    Const *graph = makeConst(OIDOID, -1, InvalidOid, sizeof(Oid),
++                             ObjectIdGetDatum(cpstate->graph_oid), false, true);
++    FuncExpr *lookup = makeFuncExpr(name_func, CSTRINGOID, list_make2(graph, id),
++                                    InvalidOid, InvalidOid, COERCE_EXPLICIT_CALL);
++    label_cache_data *label = search_label_relation_cache(rte->relid);
++    Oid id_func;
++    FuncExpr *actual_id;
++    RelabelType *actual_id_as_int;
++    Const *expected_id;
++    Const *expected_name;
++    CaseExpr *name_case;
++    CaseWhen *named_label;
++
++    if (label == NULL || IS_AG_DEFAULT_LABEL(NameStr(label->name)))
++        return (Expr *)lookup;
++
++    id_func = get_ag_func_oid("_extract_label_id", 1, GRAPHIDOID);
++    actual_id = makeFuncExpr(id_func, get_func_rettype(id_func), list_make1(id),
++                              InvalidOid, InvalidOid, COERCE_EXPLICIT_CALL);
++    actual_id_as_int = makeRelabelType((Expr *)actual_id, INT4OID, -1, InvalidOid,
++                                       COERCE_IMPLICIT_CAST);
++    expected_id = makeConst(INT4OID, -1, InvalidOid, sizeof(int32),
++                             Int32GetDatum(label->id), false, true);
++    expected_name = makeConst(CSTRINGOID, -1, InvalidOid, -2,
++                               CStringGetDatum(pstrdup(NameStr(label->name))),
++                               false, false);
++
++    named_label = makeNode(CaseWhen);
++    named_label->expr = make_opclause(Int4EqualOperator, BOOLOID, false,
++                                       (Expr *)actual_id_as_int, (Expr *)expected_id,
++                                       InvalidOid, InvalidOid);
++    named_label->result = (Expr *)expected_name;
++    named_label->location = -1;
++
++    name_case = makeNode(CaseExpr);
++    name_case->casetype = CSTRINGOID;
++    name_case->args = list_make1(named_label);
++    name_case->defresult = (Expr *)lookup;
++    name_case->location = -1;
++    return (Expr *)name_case;
++}
++
+ static Node *make_edge_expr(cypher_parsestate *cpstate, RangeTblEntry *rte)
+ {
+     ParseState *pstate = (ParseState *)cpstate;
+-    Oid label_name_func_oid;
+     Oid func_oid;
+     Node *id, *start_id, *end_id;
+-    Const *graph_oid_const;
+     Node *props;
+-    List *args, *label_name_args;
++    List *args;
+     FuncExpr *func_expr;
+-    FuncExpr *label_name_func_expr;
++    Expr *label_name;
+ 
+     func_oid = get_ag_func_oid("_agtype_build_edge", 5, GRAPHIDOID, GRAPHIDOID,
+                                GRAPHIDOID, CSTRINGOID, AGTYPEOID);
+@@ -5101,24 +5153,12 @@ static Node *make_edge_expr(cypher_parsestate *cpstate, RangeTblEntry *rte)
+     end_id = scanRTEForColumn(pstate, rte, AG_EDGE_COLNAME_END_ID, -1, 0,
+                               NULL);
+ 
+-    label_name_func_oid = get_ag_func_oid("_label_name", 2, OIDOID,
+-                                          GRAPHIDOID);
+-
+-    graph_oid_const = makeConst(OIDOID, -1, InvalidOid, sizeof(Oid),
+-                                ObjectIdGetDatum(cpstate->graph_oid), false,
+-                                true);
+-
+-    label_name_args = list_make2(graph_oid_const, id);
+-
+-    label_name_func_expr = makeFuncExpr(label_name_func_oid, CSTRINGOID,
+-                                        label_name_args, InvalidOid,
+-                                        InvalidOid, COERCE_EXPLICIT_CALL);
+-    label_name_func_expr->location = -1;
++    label_name = make_label_name_expr(cpstate, rte, id);
+ 
+     props = scanRTEForColumn(pstate, rte, AG_EDGE_COLNAME_PROPERTIES, -1, 0,
+                              NULL);
+ 
+-    args = list_make5(id, start_id, end_id, label_name_func_expr, props);
++    args = list_make5(id, start_id, end_id, label_name, props);
+ 
+     func_expr = makeFuncExpr(func_oid, AGTYPEOID, args, InvalidOid, InvalidOid,
+                              COERCE_EXPLICIT_CALL);
+@@ -5129,38 +5169,24 @@ static Node *make_edge_expr(cypher_parsestate *cpstate, RangeTblEntry *rte)
+ static Node *make_vertex_expr(cypher_parsestate *cpstate, RangeTblEntry *rte)
+ {
+     ParseState *pstate = (ParseState *)cpstate;
+-    Oid label_name_func_oid;
+     Oid func_oid;
+     Node *id;
+-    Const *graph_oid_const;
+     Node *props;
+-    List *args, *label_name_args;
++    List *args;
+     FuncExpr *func_expr;
+-    FuncExpr *label_name_func_expr;
++    Expr *label_name;
+ 
+     func_oid = get_ag_func_oid("_agtype_build_vertex", 3, GRAPHIDOID,
+                                CSTRINGOID, AGTYPEOID);
+ 
+     id = scanRTEForColumn(pstate, rte, AG_VERTEX_COLNAME_ID, -1, 0, NULL);
+ 
+-    label_name_func_oid = get_ag_func_oid("_label_name", 2, OIDOID,
+-                                          GRAPHIDOID);
+-
+-    graph_oid_const = makeConst(OIDOID, -1, InvalidOid, sizeof(Oid),
+-                                ObjectIdGetDatum(cpstate->graph_oid), false,
+-                                true);
+-
+-    label_name_args = list_make2(graph_oid_const, id);
+-
+-    label_name_func_expr = makeFuncExpr(label_name_func_oid, CSTRINGOID,
+-                                        label_name_args, InvalidOid,
+-                                        InvalidOid, COERCE_EXPLICIT_CALL);
+-    label_name_func_expr->location = -1;
++    label_name = make_label_name_expr(cpstate, rte, id);
+ 
+     props = scanRTEForColumn(pstate, rte, AG_VERTEX_COLNAME_PROPERTIES, -1, 0,
+                              NULL);
+ 
+-    args = list_make3(id, label_name_func_expr, props);
++    args = list_make3(id, label_name, props);
+ 
+     func_expr = makeFuncExpr(func_oid, AGTYPEOID, args, InvalidOid, InvalidOid,
+                              COERCE_EXPLICIT_CALL);
