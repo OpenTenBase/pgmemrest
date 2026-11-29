@@ -1,4 +1,5 @@
 """Independent checks mapped to the published lab; NOT the missing official checker."""
+import argparse
 import concurrent.futures
 import json
 import math
@@ -25,10 +26,12 @@ def write(text,user='alice'):
     return api('/v1/memories',{'user_id':user,'messages':[text]})['results'][0]
 def memories(user='alice'):return api('/v2/memories',{'user_id':user})['results']
 
-def run():
+def run(fresh_install=False):
     ping=api('/v1/ping');evidence['ping']=ping
     check('HTTP ping uses real OpenTenBase',ping.get('db_ok') and ping.get('backend')=='lab-opentenbase')
     check('Service uses non-superuser role',ping.get('u')=='memory_student')
+    if fresh_install:
+        check('Alice seed rows visible before reset', len(memories()) == 2)
     api('/v1/reset',{})
     check('Two Alice seeds',len(memories())==2)
     check('256-dimensional vector installed',len(json.loads(embed('测试')))==256)
@@ -87,4 +90,11 @@ def run():
     failed=[c for c in checks if not c['passed']]
     print(f'RESULT {len(checks)-len(failed)}/{len(checks)} passed',flush=True)
     return bool(failed)
-if __name__=='__main__':sys.exit(run())
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--base-url', default=BASE)
+    parser.add_argument('--fresh-install', action='store_true',
+                        help='Check initial Alice seeds before resetting fixtures')
+    args = parser.parse_args()
+    BASE = args.base_url.rstrip('/')
+    sys.exit(run(fresh_install=args.fresh_install))

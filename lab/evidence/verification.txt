@@ -1,5 +1,6 @@
 PASS HTTP ping uses real OpenTenBase
 PASS Service uses non-superuser role
+PASS Alice seed rows visible before reset
 PASS Two Alice seeds
 PASS 256-dimensional vector installed
 PASS memories is SHARD distributed
@@ -29,4 +30,4 @@ PASS Empty search returns []
 PASS SQL/Python embedding parity
 PASS Concurrent duplicate writes create one memory
 PASS Empty input HTTP 400
-RESULT 31/31 passed
+RESULT 32/32 passed

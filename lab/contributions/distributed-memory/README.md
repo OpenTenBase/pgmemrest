@@ -22,6 +22,28 @@ The benchmark runs ten warm-up requests per layout and query class, 100 normal-u
 
 Run `capture_evidence.ps1 -RunId <run_id>` from PowerShell to print the saved latency summary, live table metadata, direct row counts from both DNs, and `EXPLAIN ANALYZE` output for normal and hot users. The evidence command is read-only.
 
-The replicated table is the unsharded logical-table baseline available in this distributed cluster. It is created with `DISTRIBUTE BY REPLICATION`; the comparison therefore includes the storage and execution behavior of replicated placement. It does not represent a standalone PostgreSQL server.
+The baseline uses `DISTRIBUTE BY REPLICATION` within the OpenTenBase cluster. Both tables have an index on `user_id`, and the sharded table additionally has a composite primary key. The captured plans route the compared queries to different data nodes. The recorded latencies therefore describe these two configurations on this cluster and do not isolate the effect of sharding from index layout or node conditions.
 
 All test objects use a unique suffix and are separate from the lab's `memories` table. The benchmark account only needs `SELECT`; setup and cleanup use the database administrator account.
+
+## Hot-user candidate cap
+
+The hot-user distribution was also checked from the CN with `EXECUTE DIRECT` against each primary DN. Filtering the sharded benchmark table by `user_id = 'user-000001'` returned **50,005 rows on dn0001 and zero on dn0002**. This verifies where the hot user's records reside, complementing the query plan and the aggregate row counts in the report.
+
+```sql
+EXECUTE DIRECT ON (dn0001) 'SELECT count(*) FROM public.memory_bench_shard_b20261129_202639 WHERE user_id = ''user-000001''';
+EXECUTE DIRECT ON (dn0002) 'SELECT count(*) FROM public.memory_bench_shard_b20261129_202639 WHERE user_id = ''user-000001''';
+```
+
+On the same sharded table, `hot_user_cap.py` compares exact Top 3 over all 50,005 rows for the hot user with reranking the first 1,000 rows in ID order. Run the following from the repository root against the existing lab container and original benchmark tables.
+
+```powershell
+Get-Content -Raw lab/contributions/distributed-memory/hot_user_cap.py | docker exec -i -w /app otb-memory-service python - --run-id b20261129_202639
+```
+
+| Candidate set | Samples | P50 (ms) | P95 (ms) |
+| --- | ---: | ---: | ---: |
+| Full | 30 | 294.97 | 344.35 |
+| At most 1,000 | 30 | 3.34 | 4.18 |
+
+The Top 3 IDs matched for all five synthetic query vectors. These vectors correspond to five repeated topics, and the ordering by ID also breaks ties in the full query. The match rate applies to this fixture. Real memories can have relevant candidates beyond the cap. This experiment changes candidate selection at query time and preserves the stored data. The [raw samples](hot-user-cap-results.json) supplement the DOCX report.
