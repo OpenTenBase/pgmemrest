@@ -2,13 +2,14 @@
 import argparse
 import json
 import math
+import os
 import statistics
 import time
 
 import psycopg2
 from psycopg2 import sql
 
-from mem_server import DSN
+DSN = os.getenv('PGCONN', 'host=otb-node1 port=11003 dbname=lab user=memory_student')
 
 
 def main():

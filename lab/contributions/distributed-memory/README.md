@@ -14,8 +14,8 @@ The recorded run measured normal-user P50/P95 at 1.1265/1.5960 ms for the replic
 ## Run
 
 1. Choose a unique run ID containing only ASCII letters, digits, and underscores.
-2. Copy `setup.sql` to `otb-node1` and run it as `opentenbase` in the `lab` database with `psql -v run_id=<run_id> -f /tmp/setup.sql`.
-3. Run `python /app/contributions/distributed-memory/run_benchmark.py --run-id <run_id>` in `otb-memory-service`.
+2. In an OpenTenBase test database with `default_group` and a `memory_student` login, connect to the CN as administrator and run `psql -v ON_ERROR_STOP=1 -v run_id=<run_id> -f embedding.sql -f setup.sql` from this directory.
+3. On a client that can reach the CN, install `psycopg2-binary`, set `PGCONN` to the test database connection string for `memory_student`, and run `python run_benchmark.py --run-id <run_id>`.
 4. Save the JSON output, then drop the two tables using the same run ID after retaining the measurements.
 
 The benchmark runs ten warm-up requests per layout and query class, 100 normal-user samples, and 30 hot-user samples. It reports client-observed CN round-trip latency, median, nearest-rank P95, table size, distribution locator, and per-node row counts. The normal-user query ranks five memories per user. The hot-user query ranks 50,005 memories for the selected user.

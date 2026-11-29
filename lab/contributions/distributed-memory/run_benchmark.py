@@ -2,9 +2,9 @@
 import argparse
 import json
 import math
+import os
 import random
 import statistics
-import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -13,8 +13,7 @@ import psycopg2
 from psycopg2 import sql
 
 ROOT = Path(__file__).resolve().parent
-sys.path.insert(0, str(ROOT.parents[1]))
-from mem_server import DSN
+DSN = os.getenv('PGCONN', 'host=otb-node1 port=11003 dbname=lab user=memory_student')
 
 
 SAMPLE_COUNT = 100
