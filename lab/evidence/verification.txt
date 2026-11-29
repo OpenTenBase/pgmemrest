@@ -1,0 +1,32 @@
+PASS HTTP ping uses real OpenTenBase
+PASS Service uses non-superuser role
+PASS Two Alice seeds
+PASS 256-dimensional vector installed
+PASS memories is SHARD distributed
+PASS User column in shard key
+PASS Act 1: ADD
+PASS Act 2: NOOP
+PASS Act 3: DELETE
+PASS Act 4: ADD
+PASS Contradictory vegetarian seed removed
+PASS New chicken fact retained
+PASS Negated report retained separately
+PASS First coffee fact ADD
+PASS Related coffee fact UPDATE
+PASS Merged coffee includes both facts
+PASS Stored embeddings match stored text
+PASS Top retrieval: alice 平时吃什么
+PASS Top retrieval: alice 喜欢看什么电影
+PASS Top retrieval: alice 在学什么
+PASS Ranking descending
+PASS Score equals cosine × weight × recency
+PASS Audit contains all four operations
+PASS DELETE audit preserves old value
+PASS Bob HTTP cannot see Alice
+PASS Bob SQL RLS without WHERE sees zero
+PASS RLS blocks cross-user INSERT
+PASS Empty search returns []
+PASS SQL/Python embedding parity
+PASS Concurrent duplicate writes create one memory
+PASS Empty input HTTP 400
+RESULT 31/31 passed

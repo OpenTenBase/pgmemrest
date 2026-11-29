@@ -1,0 +1,559 @@
+{
+  "ping": {
+    "status": "ok",
+    "backend": "lab-opentenbase",
+    "db_ok": true,
+    "u": "memory_student",
+    "d": "lab"
+  },
+  "four_acts": [
+    {
+      "event": "ADD",
+      "memory": "alice 最近在学 Rust 编程语言",
+      "memory_id": "bbaab947ac522421f1bb8a759115e8a4",
+      "similarity": 0.25,
+      "deleted_memory": null
+    },
+    {
+      "event": "NOOP",
+      "memory": "alice 是素食者，平时不吃肉，喜欢吃蔬菜和豆腐",
+      "memory_id": "1b9844c0ce5bfc8e58471e5b18d179d9",
+      "similarity": 1
+    },
+    {
+      "event": "DELETE",
+      "memory": "alice 最近开始吃鸡胸肉了",
+      "memory_id": "a7add297479b54741186121f817e2224",
+      "similarity": 0.5,
+      "deleted_memory": "alice 是素食者，平时不吃肉，喜欢吃蔬菜和豆腐"
+    },
+    {
+      "event": "ADD",
+      "memory": "alice 说过她不吃肉",
+      "memory_id": "1ae6cfb77f84f3cdeb3db5aa44f363e3",
+      "similarity": 0.5,
+      "deleted_memory": null
+    }
+  ],
+  "after_four": [
+    {
+      "id": "1ae6cfb77f84f3cdeb3db5aa44f363e3",
+      "user_id": "alice",
+      "memory": "alice 说过她不吃肉",
+      "categories": "semantic",
+      "created_at": "2026-11-20 11:32:52.153366+08:00",
+      "updated_at": "2026-11-20 11:32:52.153366+08:00"
+    },
+    {
+      "id": "a7add297479b54741186121f817e2224",
+      "user_id": "alice",
+      "memory": "alice 最近开始吃鸡胸肉了",
+      "categories": "episodic",
+      "created_at": "2026-11-20 11:32:52.054504+08:00",
+      "updated_at": "2026-11-20 11:32:52.054504+08:00"
+    },
+    {
+      "id": "bbaab947ac522421f1bb8a759115e8a4",
+      "user_id": "alice",
+      "memory": "alice 最近在学 Rust 编程语言",
+      "categories": "episodic",
+      "created_at": "2026-11-20 11:32:51.881984+08:00",
+      "updated_at": "2026-11-20 11:32:51.881984+08:00"
+    },
+    {
+      "id": "cdd4d13dcd7fe31510d4aa76eb563405",
+      "user_id": "alice",
+      "memory": "alice 喜欢看科幻电影，不喜欢惊悚片",
+      "categories": "semantic",
+      "created_at": "2026-09-21 11:32:51.768383+08:00",
+      "updated_at": "2026-09-21 11:32:51.768383+08:00"
+    }
+  ],
+  "coffee": [
+    {
+      "event": "ADD",
+      "memory": "alice 平时喜欢喝拿铁咖啡",
+      "memory_id": "52e6c4b640d965b1c3d128cf2ea60552",
+      "similarity": 0.4714045207910317,
+      "deleted_memory": null
+    },
+    {
+      "event": "UPDATE",
+      "memory": "alice 平时喜欢喝拿铁咖啡；alice 每天早上都要喝一杯手冲咖啡",
+      "memory_id": "52e6c4b640d965b1c3d128cf2ea60552",
+      "similarity": 0.9
+    }
+  ],
+  "alice 平时吃什么": [
+    {
+      "id": "1ae6cfb77f84f3cdeb3db5aa44f363e3",
+      "memory": "alice 说过她不吃肉",
+      "recency": 1,
+      "categories": "semantic",
+      "similarity": 0.47906646382016715,
+      "updated_at": "2026-11-20T11:32:52.153366+08:00",
+      "final_score": 0.28743987829210027,
+      "category_weight": 0.6
+    },
+    {
+      "id": "a7add297479b54741186121f817e2224",
+      "memory": "alice 最近开始吃鸡胸肉了",
+      "recency": 1,
+      "categories": "episodic",
+      "similarity": 0.415596067905426,
+      "updated_at": "2026-11-20T11:32:52.054504+08:00",
+      "final_score": 0.12467882037162781,
+      "category_weight": 0.3
+    },
+    {
+      "id": "52e6c4b640d965b1c3d128cf2ea60552",
+      "memory": "alice 平时喜欢喝拿铁咖啡；alice 每天早上都要喝一杯手冲咖啡",
+      "recency": 1,
+      "categories": "semantic",
+      "similarity": 0.1767421873500583,
+      "updated_at": "2026-11-20T11:32:52.33939+08:00",
+      "final_score": 0.10604531241003498,
+      "category_weight": 0.6
+    },
+    {
+      "id": "cdd4d13dcd7fe31510d4aa76eb563405",
+      "memory": "alice 喜欢看科幻电影，不喜欢惊悚片",
+      "recency": 0.5488116360940264,
+      "categories": "semantic",
+      "similarity": 0.1310477696600244,
+      "updated_at": "2026-09-21T11:32:51.768383+08:00",
+      "final_score": 0.04315232452415466,
+      "category_weight": 0.6
+    },
+    {
+      "id": "bbaab947ac522421f1bb8a759115e8a4",
+      "memory": "alice 最近在学 Rust 编程语言",
+      "recency": 1,
+      "categories": "episodic",
+      "similarity": 0.052590626632608606,
+      "updated_at": "2026-11-20T11:32:51.881984+08:00",
+      "final_score": 0.01577718798978258,
+      "category_weight": 0.3
+    }
+  ],
+  "alice 喜欢看什么电影": [
+    {
+      "id": "cdd4d13dcd7fe31510d4aa76eb563405",
+      "memory": "alice 喜欢看科幻电影，不喜欢惊悚片",
+      "recency": 0.5488116360940264,
+      "categories": "semantic",
+      "similarity": 0.6750124692917062,
+      "updated_at": "2026-09-21T11:32:51.768383+08:00",
+      "final_score": 0.22227281859351,
+      "category_weight": 0.6
+    },
+    {
+      "id": "52e6c4b640d965b1c3d128cf2ea60552",
+      "memory": "alice 平时喜欢喝拿铁咖啡；alice 每天早上都要喝一杯手冲咖啡",
+      "recency": 1,
+      "categories": "semantic",
+      "similarity": 0.15832681258364023,
+      "updated_at": "2026-11-20T11:32:52.33939+08:00",
+      "final_score": 0.09499608755018414,
+      "category_weight": 0.6
+    },
+    {
+      "id": "1ae6cfb77f84f3cdeb3db5aa44f363e3",
+      "memory": "alice 说过她不吃肉",
+      "recency": 1,
+      "categories": "semantic",
+      "similarity": 0.0520182885229602,
+      "updated_at": "2026-11-20T11:32:52.153366+08:00",
+      "final_score": 0.031210973113776116,
+      "category_weight": 0.6
+    },
+    {
+      "id": "bbaab947ac522421f1bb8a759115e8a4",
+      "memory": "alice 最近在学 Rust 编程语言",
+      "recency": 1,
+      "categories": "episodic",
+      "similarity": 0.04711102791625765,
+      "updated_at": "2026-11-20T11:32:51.881984+08:00",
+      "final_score": 0.014133308374877295,
+      "category_weight": 0.3
+    },
+    {
+      "id": "a7add297479b54741186121f817e2224",
+      "memory": "alice 最近开始吃鸡胸肉了",
+      "recency": 1,
+      "categories": "episodic",
+      "similarity": 0.04512650312501265,
+      "updated_at": "2026-11-20T11:32:52.054504+08:00",
+      "final_score": 0.013537950937503795,
+      "category_weight": 0.3
+    }
+  ],
+  "alice 在学什么": [
+    {
+      "id": "bbaab947ac522421f1bb8a759115e8a4",
+      "memory": "alice 最近在学 Rust 编程语言",
+      "recency": 1,
+      "categories": "episodic",
+      "similarity": 0.5756406874228344,
+      "updated_at": "2026-11-20T11:32:51.881984+08:00",
+      "final_score": 0.1726922062268503,
+      "category_weight": 0.3
+    },
+    {
+      "id": "1ae6cfb77f84f3cdeb3db5aa44f363e3",
+      "memory": "alice 说过她不吃肉",
+      "recency": 1,
+      "categories": "semantic",
+      "similarity": 0.12401982402683553,
+      "updated_at": "2026-11-20T11:32:52.153366+08:00",
+      "final_score": 0.07441189441610131,
+      "category_weight": 0.6
+    },
+    {
+      "id": "a7add297479b54741186121f817e2224",
+      "memory": "alice 最近开始吃鸡胸肉了",
+      "recency": 1,
+      "categories": "episodic",
+      "similarity": 0.10758871481351362,
+      "updated_at": "2026-11-20T11:32:52.054504+08:00",
+      "final_score": 0.03227661444405409,
+      "category_weight": 0.3
+    },
+    {
+      "id": "cdd4d13dcd7fe31510d4aa76eb563405",
+      "memory": "alice 喜欢看科幻电影，不喜欢惊悚片",
+      "recency": 0.5488116360940264,
+      "categories": "semantic",
+      "similarity": 0.09329484592110981,
+      "updated_at": "2026-09-21T11:32:51.768383+08:00",
+      "final_score": 0.03072077821746263,
+      "category_weight": 0.6
+    },
+    {
+      "id": "52e6c4b640d965b1c3d128cf2ea60552",
+      "memory": "alice 平时喜欢喝拿铁咖啡；alice 每天早上都要喝一杯手冲咖啡",
+      "recency": 1,
+      "categories": "semantic",
+      "similarity": 0.037747613384893075,
+      "updated_at": "2026-11-20T11:32:52.33939+08:00",
+      "final_score": 0.022648568030935845,
+      "category_weight": 0.6
+    }
+  ],
+  "history": [
+    {
+      "id": "01c36ee06cb3456848d48292eb190ffa",
+      "memory_id": "bbaab947ac522421f1bb8a759115e8a4",
+      "user_id": "alice",
+      "operation": "ADD",
+      "old_value": null,
+      "new_value": "alice 最近在学 Rust 编程语言",
+      "occurred_at": "2026-11-20 11:32:51.881984+08:00"
+    },
+    {
+      "id": "4b44814290bc8ca09edebe33e62e710d",
+      "memory_id": "1b9844c0ce5bfc8e58471e5b18d179d9",
+      "user_id": "alice",
+      "operation": "NOOP",
+      "old_value": "alice 是素食者，平时不吃肉，喜欢吃蔬菜和豆腐",
+      "new_value": "alice 是素食者，平时不吃肉",
+      "occurred_at": "2026-11-20 11:32:51.965442+08:00"
+    },
+    {
+      "id": "899439c9aba01abf32fb49fdace4653c",
+      "memory_id": "1b9844c0ce5bfc8e58471e5b18d179d9",
+      "user_id": "alice",
+      "operation": "DELETE",
+      "old_value": "alice 是素食者，平时不吃肉，喜欢吃蔬菜和豆腐",
+      "new_value": null,
+      "occurred_at": "2026-11-20 11:32:52.054504+08:00"
+    },
+    {
+      "id": "a890fa1312c5388e92150f527fcf34fd",
+      "memory_id": "a7add297479b54741186121f817e2224",
+      "user_id": "alice",
+      "operation": "ADD",
+      "old_value": null,
+      "new_value": "alice 最近开始吃鸡胸肉了",
+      "occurred_at": "2026-11-20 11:32:52.054504+08:00"
+    },
+    {
+      "id": "c8161b8b9d2e456a9cdc6290168f1b02",
+      "memory_id": "1ae6cfb77f84f3cdeb3db5aa44f363e3",
+      "user_id": "alice",
+      "operation": "ADD",
+      "old_value": null,
+      "new_value": "alice 说过她不吃肉",
+      "occurred_at": "2026-11-20 11:32:52.153366+08:00"
+    },
+    {
+      "id": "b184c47a832859d8f3395edb9aea020e",
+      "memory_id": "52e6c4b640d965b1c3d128cf2ea60552",
+      "user_id": "alice",
+      "operation": "ADD",
+      "old_value": null,
+      "new_value": "alice 平时喜欢喝拿铁咖啡",
+      "occurred_at": "2026-11-20 11:32:52.248228+08:00"
+    },
+    {
+      "id": "141a4b631903098f00f0ad798c4908cf",
+      "memory_id": "52e6c4b640d965b1c3d128cf2ea60552",
+      "user_id": "alice",
+      "operation": "UPDATE",
+      "old_value": "alice 平时喜欢喝拿铁咖啡",
+      "new_value": "alice 平时喜欢喝拿铁咖啡；alice 每天早上都要喝一杯手冲咖啡",
+      "occurred_at": "2026-11-20 11:32:52.339390+08:00"
+    }
+  ],
+  "checks": [
+    {
+      "name": "HTTP ping uses real OpenTenBase",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "Service uses non-superuser role",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "Two Alice seeds",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "256-dimensional vector installed",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "memories is SHARD distributed",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "User column in shard key",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "Act 1: ADD",
+      "passed": true,
+      "detail": {
+        "event": "ADD",
+        "memory": "alice 最近在学 Rust 编程语言",
+        "memory_id": "bbaab947ac522421f1bb8a759115e8a4",
+        "similarity": 0.25,
+        "deleted_memory": null
+      }
+    },
+    {
+      "name": "Act 2: NOOP",
+      "passed": true,
+      "detail": {
+        "event": "NOOP",
+        "memory": "alice 是素食者，平时不吃肉，喜欢吃蔬菜和豆腐",
+        "memory_id": "1b9844c0ce5bfc8e58471e5b18d179d9",
+        "similarity": 1
+      }
+    },
+    {
+      "name": "Act 3: DELETE",
+      "passed": true,
+      "detail": {
+        "event": "DELETE",
+        "memory": "alice 最近开始吃鸡胸肉了",
+        "memory_id": "a7add297479b54741186121f817e2224",
+        "similarity": 0.5,
+        "deleted_memory": "alice 是素食者，平时不吃肉，喜欢吃蔬菜和豆腐"
+      }
+    },
+    {
+      "name": "Act 4: ADD",
+      "passed": true,
+      "detail": {
+        "event": "ADD",
+        "memory": "alice 说过她不吃肉",
+        "memory_id": "1ae6cfb77f84f3cdeb3db5aa44f363e3",
+        "similarity": 0.5,
+        "deleted_memory": null
+      }
+    },
+    {
+      "name": "Contradictory vegetarian seed removed",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "New chicken fact retained",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "Negated report retained separately",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "First coffee fact ADD",
+      "passed": true,
+      "detail": {
+        "event": "ADD",
+        "memory": "alice 平时喜欢喝拿铁咖啡",
+        "memory_id": "52e6c4b640d965b1c3d128cf2ea60552",
+        "similarity": 0.4714045207910317,
+        "deleted_memory": null
+      }
+    },
+    {
+      "name": "Related coffee fact UPDATE",
+      "passed": true,
+      "detail": {
+        "event": "UPDATE",
+        "memory": "alice 平时喜欢喝拿铁咖啡；alice 每天早上都要喝一杯手冲咖啡",
+        "memory_id": "52e6c4b640d965b1c3d128cf2ea60552",
+        "similarity": 0.9
+      }
+    },
+    {
+      "name": "Merged coffee includes both facts",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "Stored embeddings match stored text",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "Top retrieval: alice 平时吃什么",
+      "passed": true,
+      "detail": [
+        {
+          "id": "1ae6cfb77f84f3cdeb3db5aa44f363e3",
+          "memory": "alice 说过她不吃肉",
+          "recency": 1,
+          "categories": "semantic",
+          "similarity": 0.47906646382016715,
+          "updated_at": "2026-11-20T11:32:52.153366+08:00",
+          "final_score": 0.28743987829210027,
+          "category_weight": 0.6
+        }
+      ]
+    },
+    {
+      "name": "Top retrieval: alice 喜欢看什么电影",
+      "passed": true,
+      "detail": [
+        {
+          "id": "cdd4d13dcd7fe31510d4aa76eb563405",
+          "memory": "alice 喜欢看科幻电影，不喜欢惊悚片",
+          "recency": 0.5488116360940264,
+          "categories": "semantic",
+          "similarity": 0.6750124692917062,
+          "updated_at": "2026-09-21T11:32:51.768383+08:00",
+          "final_score": 0.22227281859351,
+          "category_weight": 0.6
+        }
+      ]
+    },
+    {
+      "name": "Top retrieval: alice 在学什么",
+      "passed": true,
+      "detail": [
+        {
+          "id": "bbaab947ac522421f1bb8a759115e8a4",
+          "memory": "alice 最近在学 Rust 编程语言",
+          "recency": 1,
+          "categories": "episodic",
+          "similarity": 0.5756406874228344,
+          "updated_at": "2026-11-20T11:32:51.881984+08:00",
+          "final_score": 0.1726922062268503,
+          "category_weight": 0.3
+        }
+      ]
+    },
+    {
+      "name": "Ranking descending",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "Score equals cosine × weight × recency",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "Audit contains all four operations",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "DELETE audit preserves old value",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "Bob HTTP cannot see Alice",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "Bob SQL RLS without WHERE sees zero",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "RLS blocks cross-user INSERT",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "Empty search returns []",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "SQL/Python embedding parity",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "name": "Concurrent duplicate writes create one memory",
+      "passed": true,
+      "detail": [
+        {
+          "event": "NOOP",
+          "memory": "alice 喜欢在周末骑独轮车",
+          "memory_id": "ac10e3997b823d8340b3e41bd161c2fd",
+          "similarity": 1
+        },
+        {
+          "event": "ADD",
+          "memory": "alice 喜欢在周末骑独轮车",
+          "memory_id": "ac10e3997b823d8340b3e41bd161c2fd",
+          "similarity": 0.4714045207910317,
+          "deleted_memory": null
+        },
+        {
+          "event": "NOOP",
+          "memory": "alice 喜欢在周末骑独轮车",
+          "memory_id": "ac10e3997b823d8340b3e41bd161c2fd",
+          "similarity": 1
+        },
+        {
+          "event": "NOOP",
+          "memory": "alice 喜欢在周末骑独轮车",
+          "memory_id": "ac10e3997b823d8340b3e41bd161c2fd",
+          "similarity": 1
+        }
+      ]
+    },
+    {
+      "name": "Empty input HTTP 400",
+      "passed": true,
+      "detail": null
+    }
+  ],
+  "note": "Independent lab verification, not the absent official checker.py."
+}
