@@ -1,0 +1,11 @@
+.env
+.env.*
+*.log
+*.log.*
+*.pyc
+__pycache__/
+*.so
+*.o
+/stage/
+/demo-results/
+/controls/

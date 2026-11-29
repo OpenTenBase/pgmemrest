@@ -1,0 +1,592 @@
+diff --git a/src/backend/commands/graph_commands.c b/src/backend/commands/graph_commands.c
+index 65af46e..926d975 100644
+--- a/src/backend/commands/graph_commands.c
++++ b/src/backend/commands/graph_commands.c
+@@ -23,10 +23,12 @@
+ #include "access/genam.h"
+ #include "access/heapam.h"
+ #include "catalog/dependency.h"
++#include "catalog/namespace.h"
+ #include "catalog/objectaddress.h"
+ #include "commands/defrem.h"
+ #include "commands/schemacmds.h"
+ #include "commands/tablecmds.h"
++#include "executor/spi.h"
+ #include "fmgr.h"
+ #include "miscadmin.h"
+ #include "nodes/makefuncs.h"
+@@ -35,6 +37,7 @@
+ #include "nodes/pg_list.h"
+ #include "nodes/value.h"
+ #include "parser/parser.h"
++#include "utils/builtins.h"
+ #include "utils/fmgroids.h"
+ #include "utils/relcache.h"
+ #include "utils/rel.h"
+@@ -115,53 +118,23 @@ Datum create_graph(PG_FUNCTION_ARGS)
+ 
+ static Oid create_schema_for_graph(const Name graph_name)
+ {
+-    char *graph_name_str = NameStr(*graph_name);
+-    CreateSchemaStmt *schema_stmt;
+-    CreateSeqStmt *seq_stmt;
+-    TypeName *integer;
+-    DefElem *data_type;
+-    DefElem *maxvalue;
+-    DefElem *cycle;
+-    Oid nsp_id;
+-
+-    /*
+-     * This is the same with running the following SQL statement.
+-     *
+-     * CREATE SCHEMA `graph_name`
+-     *   CREATE SEQUENCE `LABEL_ID_SEQ_NAME`
+-     *     AS integer
+-     *     MAXVALUE `LABEL_ID_MAX`
+-     *     CYCLE
+-     *
+-     * The sequence will be used to assign a unique id to a label in the graph.
+-     *
+-     * schemaname doesn't have to be graph_name but the same name is used so
+-     * that users can find the backed schema for a graph only by its name.
+-     *
+-     * ProcessUtilityContext of this command is PROCESS_UTILITY_SUBCOMMAND
+-     * so the event trigger will not be fired.
+-     */
+-    schema_stmt = makeNode(CreateSchemaStmt);
+-    schema_stmt->schemaname = gen_graph_namespace_name(graph_name_str);
+-    schema_stmt->authrole = NULL;
+-    seq_stmt = makeNode(CreateSeqStmt);
+-    seq_stmt->sequence = makeRangeVar(graph_name_str, LABEL_ID_SEQ_NAME, -1);
+-    integer = SystemTypeName("int4");
+-    data_type = makeDefElem("as", (Node *)integer, -1);
+-    maxvalue = makeDefElem("maxvalue", (Node *)makeInteger(LABEL_ID_MAX), -1);
+-    cycle = makeDefElem("cycle", (Node *)makeInteger(true), -1);
+-    seq_stmt->options = list_make3(data_type, maxvalue, cycle);
+-    seq_stmt->ownerId = InvalidOid;
+-    seq_stmt->for_identity = false;
+-    seq_stmt->if_not_exists = false;
+-    schema_stmt->schemaElts = list_make1(seq_stmt);
+-    schema_stmt->if_not_exists = false;
+-    nsp_id = CreateSchemaCommand(schema_stmt,
+-                                 "(generated CREATE SCHEMA command)",
+-                                 false, -1, -1);
+-    // CommandCounterIncrement() is called in CreateSchemaCommand()
+-
+-    return nsp_id;
++    const char *schema_name = gen_graph_namespace_name(NameStr(*graph_name));
++    const char *qualified_sequence =
++        quote_qualified_identifier(schema_name, LABEL_ID_SEQ_NAME);
++    const char *query = psprintf("CREATE SCHEMA %s "
++                                 "CREATE SEQUENCE %s AS integer MAXVALUE %d CYCLE",
++                                 quote_identifier(schema_name),
++                                 qualified_sequence, LABEL_ID_MAX);
++
++    /* Run native DDL so the coordinator can forward the SQL and register GTM state. */
++    if (SPI_connect() != SPI_OK_CONNECT)
++        elog(ERROR, "could not connect SPI for graph creation");
++    if (SPI_execute(query, false, 0) != SPI_OK_UTILITY)
++        elog(ERROR, "could not create graph schema");
++    if (SPI_finish() != SPI_OK_FINISH)
++        elog(ERROR, "could not finish SPI for graph creation");
++
++    return get_namespace_oid(schema_name, false);
+ }
+ 
+ PG_FUNCTION_INFO_V1(drop_graph);
+diff --git a/src/backend/commands/label_commands.c b/src/backend/commands/label_commands.c
+index 209894e..98cb233 100644
+--- a/src/backend/commands/label_commands.c
++++ b/src/backend/commands/label_commands.c
+@@ -28,6 +28,8 @@
+ #include "commands/defrem.h"
+ #include "commands/sequence.h"
+ #include "commands/tablecmds.h"
++#include "executor/spi.h"
++#include "lib/stringinfo.h"
+ #include "miscadmin.h"
+ #include "nodes/makefuncs.h"
+ #include "nodes/nodes.h"
+@@ -60,32 +62,10 @@
+  */
+ #define gen_label_relation_name(label_name) (label_name)
+ 
+-static void create_table_for_label(char *graph_name, char *label_name,
+-                                   char *schema_name, char *rel_name,
+-                                   char *seq_name, char label_type,
+-                                   List *parents);
+-
+-// common
+-static List *create_edge_table_elements(char *graph_name, char *label_name,
+-                                        char *schema_name, char *rel_name,
+-                                        char *seq_name);
+-static List *create_vertex_table_elements(char *graph_name, char *label_name,
+-                                          char *schema_name, char *rel_name,
+-                                          char *seq_name);
+-static void create_sequence_for_label(RangeVar *seq_range_var);
+-static Constraint *build_pk_constraint(void);
+-static Constraint *build_id_default(char *graph_name, char *label_name,
+-                                    char *schema_name, char *seq_name);
+-static FuncCall *build_id_default_func_expr(char *graph_name, char *label_name,
+-                                            char *schema_name, char *seq_name);
+-static Constraint *build_not_null_constraint(void);
+-static Constraint *build_properties_default(void);
+-static void alter_sequence_owned_by_for_label(RangeVar *seq_range_var,
+-                                              char *rel_name);
++static void create_label_relations(const char *schema_name, const char *rel_name,
++                                   const char *seq_name, int32 label_id,
++                                   char label_type, List *parents);
+ static int32 get_new_label_id(Oid graph_oid, Oid nsp_id);
+-static void change_label_id_default(char *graph_name, char *label_name,
+-                                    char *schema_name, char *seq_name,
+-                                    Oid relid);
+ 
+ // drop
+ static void remove_relation(List *qname);
+@@ -269,7 +249,6 @@ Oid create_label(char *graph_name, char *label_name, char label_type,
+     char *schema_name;
+     char *rel_name;
+     char *seq_name;
+-    RangeVar *seq_range_var;
+     int32 label_id;
+     Oid relation_id;
+     Oid label_oid;
+@@ -293,26 +272,10 @@ Oid create_label(char *graph_name, char *label_name, char label_type,
+     schema_name = get_namespace_name(nsp_id);
+     rel_name = gen_label_relation_name(label_name);
+     seq_name = ChooseRelationName(rel_name, "id", "seq", nsp_id);
+-    seq_range_var = makeRangeVar(schema_name, seq_name, -1);
+-    create_sequence_for_label(seq_range_var);
+-
+-    // create a table for the new label
+-    create_table_for_label(graph_name, label_name, schema_name, rel_name,
+-                           seq_name, label_type, parents);
+-
+-    // record the new label in ag_label
+-    relation_id = get_relname_relid(rel_name, nsp_id);
+-
+-    // If a label has parents, switch the parents id default, with its own.
+-    if (list_length(parents) != 0)
+-        change_label_id_default(graph_name, label_name, schema_name, seq_name,
+-                                relation_id);
+-
+-    // associate the sequence with the "id" column
+-    alter_sequence_owned_by_for_label(seq_range_var, rel_name);
+-
+-    // get a new "id" for the new label
+     label_id = get_new_label_id(graph_oid, nsp_id);
++    create_label_relations(schema_name, rel_name, seq_name, label_id,
++                           label_type, parents);
++    relation_id = get_relname_relid(rel_name, nsp_id);
+ 
+     label_oid = insert_label(label_name, graph_oid, label_id, label_type,
+                              relation_id,seq_name);
+@@ -322,350 +285,68 @@ Oid create_label(char *graph_name, char *label_name, char label_type,
+     return label_oid;
+ }
+ 
+-// CREATE TABLE `schema_name`.`rel_name` (
+-//   "id" graphid PRIMARY KEY DEFAULT "ag_catalog"."_graphid"(...),
+-//   "start_id" graphid NOT NULL note: only for edge labels
+-//   "end_id" graphid NOT NULL  note: only for edge labels
+-//   "properties" agtype NOT NULL DEFAULT "ag_catalog"."agtype_build_map"()
+-// )
+-static void create_table_for_label(char *graph_name, char *label_name,
+-                                   char *schema_name, char *rel_name,
+-                                   char *seq_name, char label_type,
+-                                   List *parents)
+-{
+-    CreateStmt *create_stmt;
+-    PlannedStmt *wrapper;
+-
+-    create_stmt = makeNode(CreateStmt);
+-
+-    // relpersistence is set to RELPERSISTENCE_PERMANENT by makeRangeVar()
+-    create_stmt->relation = makeRangeVar(schema_name, rel_name, -1);
+-
+-    /*
+-     * When a new table has parents, do not create a column definition list.
+-     * Use the parents' column definition list instead, via Postgres'
+-     * inheritance system.
+-     */
+-    if (list_length(parents) != 0)
+-        create_stmt->tableElts = NIL;
+-    else if (label_type == LABEL_TYPE_EDGE)
+-        create_stmt->tableElts = create_edge_table_elements(
+-            graph_name, label_name, schema_name, rel_name, seq_name);
+-    else if (label_type == LABEL_TYPE_VERTEX)
+-        create_stmt->tableElts = create_vertex_table_elements(
+-            graph_name, label_name, schema_name, rel_name, seq_name);
+-    else
+-        ereport(ERROR, (errcode(ERRCODE_INTERNAL_ERROR),
+-                        errmsg("undefined label type \'%c\'", label_type)));
+-
+-    create_stmt->inhRelations = parents;
+-    create_stmt->partbound = NULL;
+-    create_stmt->ofTypename = NULL;
+-    create_stmt->constraints = NIL;
+-    create_stmt->options = NIL;
+-    create_stmt->oncommit = ONCOMMIT_NOOP;
+-    create_stmt->tablespacename = NULL;
+-    create_stmt->if_not_exists = false;
+-
+-    wrapper = makeNode(PlannedStmt);
+-    wrapper->commandType = CMD_UTILITY;
+-    wrapper->canSetTag = false;
+-    wrapper->utilityStmt = (Node *)create_stmt;
+-    wrapper->stmt_location = -1;
+-    wrapper->stmt_len = 0;
+-
+-    ProcessUtility(wrapper, "(generated CREATE TABLE command)", false,
+-                   PROCESS_UTILITY_SUBCOMMAND, NULL, NULL, None_Receiver,
+-                   false, NULL);
+-    // CommandCounterIncrement() is called in ProcessUtility()
+-}
+-
+-// CREATE TABLE `schema_name`.`rel_name` (
+-//   "id" graphid PRIMARY KEY DEFAULT "ag_catalog"."_graphid"(...),
+-//   "start_id" graphid NOT NULL
+-//   "end_id" graphid NOT NULL
+-//   "properties" agtype NOT NULL DEFAULT "ag_catalog"."agtype_build_map"()
+-// )
+-static List *create_edge_table_elements(char *graph_name, char *label_name,
+-                                        char *schema_name, char *rel_name,
+-                                        char *seq_name)
+-{
+-    ColumnDef *id;
+-    ColumnDef *start_id;
+-    ColumnDef *end_id;
+-    ColumnDef *props;
+-
+-    // "id" graphid PRIMARY KEY DEFAULT "ag_catalog"."_graphid"(...)
+-    id = makeColumnDef(AG_EDGE_COLNAME_ID, GRAPHIDOID, -1, InvalidOid);
+-    id->constraints = list_make2(build_pk_constraint(),
+-                                 build_id_default(graph_name, label_name,
+-                                                  schema_name, seq_name));
+-
+-    // "start_id" graphid NOT NULL
+-    start_id = makeColumnDef(AG_EDGE_COLNAME_START_ID, GRAPHIDOID, -1,
+-                             InvalidOid);
+-    start_id->constraints = list_make1(build_not_null_constraint());
+-
+-    // "end_id" graphid NOT NULL
+-    end_id = makeColumnDef(AG_EDGE_COLNAME_END_ID, GRAPHIDOID, -1, InvalidOid);
+-    end_id->constraints = list_make1(build_not_null_constraint());
+-
+-    // "properties" agtype NOT NULL DEFAULT "ag_catalog"."agtype_build_map"()
+-    props = makeColumnDef(AG_EDGE_COLNAME_PROPERTIES, AGTYPEOID, -1,
+-                          InvalidOid);
+-    props->constraints = list_make2(build_not_null_constraint(),
+-                                    build_properties_default());
+-
+-    return list_make4(id, start_id, end_id, props);
+-}
+-
+-// CREATE TABLE `schema_name`.`rel_name` (
+-//   "id" graphid PRIMARY KEY DEFAULT "ag_catalog"."_graphid"(...),
+-//   "properties" agtype NOT NULL DEFAULT "ag_catalog"."agtype_build_map"()
+-// )
+-static List *create_vertex_table_elements(char *graph_name, char *label_name,
+-                                          char *schema_name, char *rel_name,
+-                                          char *seq_name)
+-{
+-    ColumnDef *id;
+-    ColumnDef *props;
+-
+-    // "id" graphid PRIMARY KEY DEFAULT "ag_catalog"."_graphid"(...)
+-    id = makeColumnDef(AG_VERTEX_COLNAME_ID, GRAPHIDOID, -1, InvalidOid);
+-    id->constraints = list_make2(build_pk_constraint(),
+-                                 build_id_default(graph_name, label_name,
+-                                                  schema_name, seq_name));
+-
+-    // "properties" agtype NOT NULL DEFAULT "ag_catalog"."agtype_build_map"()
+-    props = makeColumnDef(AG_VERTEX_COLNAME_PROPERTIES, AGTYPEOID, -1,
+-                          InvalidOid);
+-    props->constraints = list_make2(build_not_null_constraint(),
+-                                    build_properties_default());
+-
+-    return list_make2(id, props);
+-}
+-
+-// CREATE SEQUENCE `seq_range_var` MAXVALUE `LOCAL_ID_MAX`
+-static void create_sequence_for_label(RangeVar *seq_range_var)
+-{
+-    ParseState *pstate;
+-    CreateSeqStmt *seq_stmt;
+-    char buf[32]; // greater than MAXINT8LEN+1
+-    DefElem *maxvalue;
+-
+-    pstate = make_parsestate(NULL);
+-    pstate->p_sourcetext = "(generated CREATE SEQUENCE command)";
+-
+-    seq_stmt = makeNode(CreateSeqStmt);
+-    seq_stmt->sequence = seq_range_var;
+-    pg_lltoa(ENTRY_ID_MAX, buf);
+-    maxvalue = makeDefElem("maxvalue", (Node *)makeFloat(pstrdup(buf)), -1);
+-    seq_stmt->options = list_make1(maxvalue);
+-    seq_stmt->ownerId = InvalidOid;
+-    seq_stmt->for_identity = false;
+-    seq_stmt->if_not_exists = false;
+-
+-    DefineSequence(pstate, seq_stmt);
+-    CommandCounterIncrement();
+-}
+-
+-/*
+- * Builds the primary key constraint for when a table is created.
+- */
+-static Constraint *build_pk_constraint(void)
+-{
+-    Constraint *pk;
+-
+-    pk = makeNode(Constraint);
+-    pk->contype = CONSTR_PRIMARY;
+-    pk->location = -1;
+-    pk->keys = NULL;
+-    pk->options = NIL;
+-    pk->indexname = NULL;
+-    pk->indexspace = NULL;
+-
+-    return pk;
+-}
+-
+-/*
+- * Construct a FuncCall node that will create the default logic for the label's
+- * id.
+- */
+-static FuncCall *build_id_default_func_expr(char *graph_name, char *label_name,
+-                                            char *schema_name, char *seq_name)
+-{
+-    List *label_id_func_name;
+-    A_Const *graph_name_const;
+-    A_Const *label_name_const;
+-    List *label_id_func_args;
+-    FuncCall *label_id_func;
+-    List *nextval_func_name;
+-    char *qualified_seq_name;
+-    A_Const *qualified_seq_name_const;
+-    TypeCast *regclass_cast;
+-    List *nextval_func_args;
+-    FuncCall *nextval_func;
+-    List *graphid_func_name;
+-    List *graphid_func_args;
+-    FuncCall *graphid_func;
+-
+-    // Build a node that gets the label id
+-    label_id_func_name = list_make2(makeString("ag_catalog"),
+-                                    makeString("_label_id"));
+-    graph_name_const = makeNode(A_Const);
+-    graph_name_const->val.type = T_String;
+-    graph_name_const->val.val.str = graph_name;
+-    graph_name_const->location = -1;
+-    label_name_const = makeNode(A_Const);
+-    label_name_const->val.type = T_String;
+-    label_name_const->val.val.str = label_name;
+-    label_name_const->location = -1;
+-    label_id_func_args = list_make2(graph_name_const, label_name_const);
+-    label_id_func = makeFuncCall(label_id_func_name, label_id_func_args, -1);
+-
+-    //Build a node that will get the next val from the label's sequence
+-    nextval_func_name = SystemFuncName("nextval");
+-    qualified_seq_name = quote_qualified_identifier(schema_name, seq_name);
+-    qualified_seq_name_const = makeNode(A_Const);
+-    qualified_seq_name_const->val.type = T_String;
+-    qualified_seq_name_const->val.val.str = qualified_seq_name;
+-    qualified_seq_name_const->location = -1;
+-    regclass_cast = makeNode(TypeCast);
+-    regclass_cast->typeName = SystemTypeName("regclass");
+-    regclass_cast->arg = (Node *)qualified_seq_name_const;
+-    regclass_cast->location = -1;
+-    nextval_func_args = list_make1(regclass_cast);
+-    nextval_func = makeFuncCall(nextval_func_name, nextval_func_args, -1);
+-
+-    /*
+-     * Build a node that constructs the graphid from the label id function
+-     * and the next val function for the given sequence.
+-     */
+-    graphid_func_name = list_make2(makeString("ag_catalog"),
+-                                   makeString("_graphid"));
+-    graphid_func_args = list_make2(label_id_func, nextval_func);
+-    graphid_func = makeFuncCall(graphid_func_name, graphid_func_args, -1);
+-
+-    return graphid_func;
+-}
+-
+-/*
+- * Construct a default constraint on the id column for a newly created table
+- */
+-static Constraint *build_id_default(char *graph_name, char *label_name,
+-                                    char *schema_name, char *seq_name)
+-{
+-    FuncCall *graphid_func;
+-    Constraint *id_default;
+-
+-    graphid_func = build_id_default_func_expr(graph_name, label_name,
+-                                              schema_name, seq_name);
+-
+-    id_default = makeNode(Constraint);
+-    id_default->contype = CONSTR_DEFAULT;
+-    id_default->location = -1;
+-    id_default->raw_expr = (Node *)graphid_func;
+-    id_default->cooked_expr = NULL;
+-
+-    return id_default;
+-}
+-
+-// NOT NULL
+-static Constraint *build_not_null_constraint(void)
+-{
+-    Constraint *not_null;
+-
+-    not_null = makeNode(Constraint);
+-    not_null->contype = CONSTR_NOTNULL;
+-    not_null->location = -1;
+-
+-    return not_null;
+-}
+-
+-// DEFAULT "ag_catalog"."agtype_build_map"()
+-static Constraint *build_properties_default(void)
+-{
+-    List *func_name;
+-    FuncCall *func;
+-    Constraint *props_default;
+-
+-    // "ag_catalog"."agtype_build_map"()
+-    func_name = list_make2(makeString("ag_catalog"),
+-                           makeString("agtype_build_map"));
+-    func = makeFuncCall(func_name, NIL, -1);
+-
+-    props_default = makeNode(Constraint);
+-    props_default->contype = CONSTR_DEFAULT;
+-    props_default->location = -1;
+-    props_default->raw_expr = (Node *)func;
+-    props_default->cooked_expr = NULL;
+-
+-    return props_default;
+-}
+-
+ /*
+- * Alter the default constraint on the label's id to the use the given
+- * sequence.
++ * DDL is dispatched by OpenTenBase to the same nodes as ordinary SQL DDL.
++ * Keep graphid values independent of node-local AGE catalog OIDs.
+  */
+-static void change_label_id_default(char *graph_name, char *label_name,
+-                                    char *schema_name, char *seq_name,
+-                                    Oid relid)
++static void create_label_relations(const char *schema_name, const char *rel_name,
++                                   const char *seq_name, int32 label_id,
++                                   char label_type, List *parents)
+ {
+-    ParseState *pstate;
+-    AlterTableStmt *tbl_stmt;
+-    AlterTableCmd *tbl_cmd;
+-    RangeVar *rv;
+-    FuncCall *func_call;
+-
+-    func_call = build_id_default_func_expr(graph_name, label_name, schema_name,
+-                                           seq_name);
+-
+-    rv = makeRangeVar(schema_name, label_name, -1);
+-
+-    pstate = make_parsestate(NULL);
+-    pstate->p_sourcetext = "(generated ALTER TABLE command)";
+-
+-    tbl_stmt = makeNode(AlterTableStmt);
+-    tbl_stmt->relation = rv;
+-    tbl_stmt->missing_ok = false;
+-
+-    tbl_cmd = makeNode(AlterTableCmd);
+-    tbl_cmd->subtype = AT_ColumnDefault;
+-    tbl_cmd->name = "id";
+-    tbl_cmd->def = (Node *)func_call;
+-
+-    tbl_stmt->cmds = list_make1(tbl_cmd);
+-
+-    AlterTable(relid, AccessExclusiveLock, tbl_stmt);
+-
+-    CommandCounterIncrement();
+-}
++    const char *table = quote_qualified_identifier(schema_name, rel_name);
++    const char *sequence = quote_qualified_identifier(schema_name, seq_name);
++    const char *create_seq = psprintf("CREATE SEQUENCE %s MAXVALUE " INT64_FORMAT,
++                                      sequence, ENTRY_ID_MAX);
++    const char *own_seq = psprintf("ALTER SEQUENCE %s OWNED BY %s.id", sequence,
++                                   table);
++    StringInfoData create_table;
++    ListCell *cell;
++
++    initStringInfo(&create_table);
++    appendStringInfo(&create_table,
++                     "CREATE TABLE %s (id ag_catalog.graphid "
++                     "DEFAULT ag_catalog._graphid(%d, pg_catalog.nextval(%s::regclass))",
++                     table, label_id, quote_literal_cstr(sequence));
++
++    if (parents == NIL)
++    {
++        appendStringInfoString(&create_table, " PRIMARY KEY, ");
++        if (label_type == LABEL_TYPE_EDGE)
++            appendStringInfoString(&create_table,
++                                   "start_id ag_catalog.graphid NOT NULL, "
++                                   "end_id ag_catalog.graphid NOT NULL, ");
++        else if (label_type != LABEL_TYPE_VERTEX)
++            elog(ERROR, "unknown graph label type: %c", label_type);
++
++        appendStringInfoString(&create_table,
++                               "properties ag_catalog.agtype NOT NULL "
++                               "DEFAULT ag_catalog.agtype_build_map()) "
++                               "DISTRIBUTE BY REPLICATION");
++    }
++    else
++    {
++        appendStringInfoString(&create_table, ") INHERITS (");
++        foreach (cell, parents)
++        {
++            const RangeVar *parent = lfirst(cell);
++
++            if (cell != list_head(parents))
++                appendStringInfoString(&create_table, ", ");
++            appendStringInfoString(&create_table,
++                                   quote_qualified_identifier(parent->schemaname,
++                                                              parent->relname));
++        }
++        appendStringInfoChar(&create_table, ')');
++    }
+ 
+-// CREATE SEQUENCE `seq_range_var` OWNED BY `schema_name`.`rel_name`."id"
+-static void alter_sequence_owned_by_for_label(RangeVar *seq_range_var,
+-                                              char *rel_name)
+-{
+-    ParseState *pstate;
+-    AlterSeqStmt *seq_stmt;
+-    char *schema_name;
+-    List *id;
+-    DefElem *owned_by;
+-
+-    pstate = make_parsestate(NULL);
+-    pstate->p_sourcetext = "(generated ALTER SEQUENCE command)";
+-
+-    seq_stmt = makeNode(AlterSeqStmt);
+-    seq_stmt->sequence = seq_range_var;
+-    schema_name = seq_range_var->schemaname;
+-    id = list_make3(makeString(schema_name), makeString(rel_name),
+-                    makeString("id"));
+-    owned_by = makeDefElem("owned_by", (Node *)id, -1);
+-    seq_stmt->options = list_make1(owned_by);
+-    seq_stmt->for_identity = false;
+-    seq_stmt->missing_ok = false;
+-
+-    AlterSequence(pstate, seq_stmt);
+-    CommandCounterIncrement();
++    if (SPI_connect() != SPI_OK_CONNECT)
++        elog(ERROR, "could not connect SPI for label creation");
++    if (SPI_execute(create_seq, false, 0) != SPI_OK_UTILITY ||
++        SPI_execute(create_table.data, false, 0) != SPI_OK_UTILITY ||
++        SPI_execute(own_seq, false, 0) != SPI_OK_UTILITY)
++        elog(ERROR, "could not create label table and sequence");
++    if (SPI_finish() != SPI_OK_FINISH)
++        elog(ERROR, "could not finish SPI for label creation");
+ }
+ 
+ static int32 get_new_label_id(Oid graph_oid, Oid nsp_id)

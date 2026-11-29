@@ -1,0 +1,180 @@
+diff --git a/src/backend/catalog/ag_catalog.c b/src/backend/catalog/ag_catalog.c
+index 223b462..21bc725 100644
+--- a/src/backend/catalog/ag_catalog.c
++++ b/src/backend/catalog/ag_catalog.c
+@@ -24,6 +24,7 @@
+ #include "catalog/pg_class.h"
+ #include "catalog/pg_namespace.h"
+ #include "commands/defrem.h"
++#include "pgxc/pgxc.h"
+ #include "tcop/utility.h"
+ #include "utils/lsyscache.h"
+ 
+@@ -94,7 +95,13 @@ static void ag_ProcessUtility_hook(PlannedStmt *pstmt, const char *queryString,
+                              bool sentToRemote, char *completionTag)
+ {
+     if (is_age_drop(pstmt))
++    {
++        if (IS_PGXC_LOCAL_COORDINATOR)
++            ereport(ERROR,
++                    (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
++                     errmsg("dropping distributed AGE is not supported by this OpenTenBase port")));
+         drop_age_extension((DropStmt *)pstmt->utilityStmt);
++    }
+     else if (prev_process_utility_hook)
+         (*prev_process_utility_hook) (pstmt, queryString, readOnlyTree, context,
+                                       params, queryEnv, dest, sentToRemote,
+@@ -134,6 +141,8 @@ static bool is_age_drop(PlannedStmt *pstmt)
+         return false;
+ 
+     drop_stmt = (DropStmt *)pstmt->utilityStmt;
++    if (drop_stmt->removeType != OBJECT_EXTENSION)
++        return false;
+ 
+     foreach(lc, drop_stmt->objects)
+     {
+diff --git a/src/backend/commands/graph_commands.c b/src/backend/commands/graph_commands.c
+index 926d975..5f4b16d 100644
+--- a/src/backend/commands/graph_commands.c
++++ b/src/backend/commands/graph_commands.c
+@@ -37,6 +37,7 @@
+ #include "nodes/pg_list.h"
+ #include "nodes/value.h"
+ #include "parser/parser.h"
++#include "pgxc/pgxc.h"
+ #include "utils/builtins.h"
+ #include "utils/fmgroids.h"
+ #include "utils/relcache.h"
+@@ -69,6 +70,11 @@ Datum create_graph(PG_FUNCTION_ARGS)
+     char *graph_name_str;
+     Oid nsp_id;
+ 
++    if (IS_DISTRIBUTED_DATANODE)
++        ereport(ERROR,
++                (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
++                 errmsg("create_graph must run on the OpenTenBase coordinator")));
++
+     //if no argument is passed with the function, graph name cannot be null
+     if (PG_ARGISNULL(0))
+     {
+@@ -145,6 +151,11 @@ Datum drop_graph(PG_FUNCTION_ARGS)
+     char *graph_name_str;
+     bool cascade;
+ 
++    if (IS_PGXC_LOCAL_COORDINATOR)
++        ereport(ERROR,
++                (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
++                 errmsg("dropping distributed AGE graphs is not supported by this OpenTenBase port")));
++
+     if (PG_ARGISNULL(0))
+     {
+         ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+@@ -262,6 +273,11 @@ Datum alter_graph(PG_FUNCTION_ARGS)
+     Name new_value;
+     char *operation;
+ 
++    if (IS_PGXC_LOCAL_COORDINATOR)
++        ereport(ERROR,
++                (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
++                 errmsg("renaming distributed AGE graphs is not supported by this OpenTenBase port")));
++
+     if (PG_ARGISNULL(0))
+     {
+         ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+diff --git a/src/backend/commands/label_commands.c b/src/backend/commands/label_commands.c
+index 98cb233..bc5c755 100644
+--- a/src/backend/commands/label_commands.c
++++ b/src/backend/commands/label_commands.c
+@@ -40,6 +40,7 @@
+ #include "nodes/value.h"
+ #include "parser/parse_node.h"
+ #include "parser/parser.h"
++#include "pgxc/pgxc.h"
+ #include "storage/lockdefs.h"
+ #include "tcop/dest.h"
+ #include "tcop/utility.h"
+@@ -253,6 +254,11 @@ Oid create_label(char *graph_name, char *label_name, char label_type,
+     Oid relation_id;
+     Oid label_oid;
+ 
++    if (IS_DISTRIBUTED_DATANODE)
++        ereport(ERROR,
++                (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
++                 errmsg("creating AGE labels must run on the OpenTenBase coordinator")));
++
+     if (!is_valid_label(label_name, label_type))
+     {
+         ereport(ERROR, (errcode(ERRCODE_UNDEFINED_SCHEMA),
+@@ -398,6 +404,11 @@ Datum drop_label(PG_FUNCTION_ARGS)
+     char *rel_name;
+     List *qname;
+ 
++    if (IS_PGXC_LOCAL_COORDINATOR)
++        ereport(ERROR,
++                (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
++                 errmsg("dropping distributed AGE labels is not supported by this OpenTenBase port")));
++
+     if (PG_ARGISNULL(0))
+     {
+         ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+diff --git a/src/backend/parser/cypher_analyze.c b/src/backend/parser/cypher_analyze.c
+index 9c84371..772335d 100644
+--- a/src/backend/parser/cypher_analyze.c
++++ b/src/backend/parser/cypher_analyze.c
+@@ -813,6 +813,8 @@ static Query *analyze_cypher_and_coerce(List *stmt, RangeTblFunction *rtfunc,
+ 
+         Assert(!te->resjunk);
+ 
++        /* The function RTE advertises these names to the remote deparser. */
++        te->resname = pstrdup(strVal(lfirst(lc1)));
+         current_type = exprType(expr);
+         target_type = lfirst_oid(lc2);
+         if (current_type != target_type)
+diff --git a/src/backend/parser/cypher_clause.c b/src/backend/parser/cypher_clause.c
+index 49056dc..70d49e3 100644
+--- a/src/backend/parser/cypher_clause.c
++++ b/src/backend/parser/cypher_clause.c
+@@ -30,6 +30,7 @@
+ #include "nodes/nodeFuncs.h"
+ #include "optimizer/clauses.h"
+ #include "optimizer/var.h"
++#include "pgxc/pgxc.h"
+ #include "utils/lsyscache.h"
+ #include "utils/rel.h"
+ #include "parser/parse_clause.h"
+@@ -4156,6 +4157,12 @@ static List *transform_match_entities(cypher_parsestate *cpstate, Query *query,
+ 
+             rel = lfirst(lc);
+ 
++            if (rel->varlen != NULL)
++                ereport(ERROR,
++                        (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
++                         errmsg("variable-length Cypher relationships are not supported by this OpenTenBase port"),
++                         parser_errposition(pstate, rel->location)));
++
+             if (rel->name && path->var_name &&
+                 strcmp(rel->name, path->var_name) == 0)
+             {
+@@ -5104,7 +5111,13 @@ static Expr *make_label_name_expr(cypher_parsestate *cpstate, RangeTblEntry *rte
+     CaseWhen *named_label;
+ 
+     if (label == NULL || IS_AG_DEFAULT_LABEL(NameStr(label->name)))
++    {
++        if (IS_PGXC_LOCAL_COORDINATOR)
++            ereport(ERROR,
++                    (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
++                     errmsg("coordinator Cypher projections require explicit labels")));
+         return (Expr *)lookup;
++    }
+ 
+     id_func = get_ag_func_oid("_extract_label_id", 1, GRAPHIDOID);
+     actual_id = makeFuncExpr(id_func, get_func_rettype(id_func), list_make1(id),
+@@ -5597,7 +5610,7 @@ transform_create_cypher_node(cypher_parsestate *cpstate, List **target_list,
+              * the error if variable was not vertex.
+              */
+             return transform_create_cypher_existing_node(cpstate, target_list,
+-                                                         te, node);
++                                                         false, node);
+         }
+     }
+ 

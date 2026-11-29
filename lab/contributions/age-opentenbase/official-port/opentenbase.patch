@@ -1,0 +1,634 @@
+diff --git a/src/backend/catalog/ag_catalog.c b/src/backend/catalog/ag_catalog.c
+index e74be5a..223b462 100644
+--- a/src/backend/catalog/ag_catalog.c
++++ b/src/backend/catalog/ag_catalog.c
+@@ -21,8 +21,8 @@
+ 
+ #include "catalog/dependency.h"
+ #include "catalog/objectaccess.h"
+-#include "catalog/pg_class_d.h"
+-#include "catalog/pg_namespace_d.h"
++#include "catalog/pg_class.h"
++#include "catalog/pg_namespace.h"
+ #include "commands/defrem.h"
+ #include "tcop/utility.h"
+ #include "utils/lsyscache.h"
+@@ -39,10 +39,11 @@ static bool prev_object_hook_is_set;
+ 
+ static void object_access(ObjectAccessType access, Oid class_id, Oid object_id,
+                           int sub_id, void *arg);
+-void ag_ProcessUtility_hook(PlannedStmt *pstmt, const char *queryString,
++static void ag_ProcessUtility_hook(PlannedStmt *pstmt, const char *queryString,
++                            bool readOnlyTree,
+                             ProcessUtilityContext context, ParamListInfo params,
+                             QueryEnvironment *queryEnv, DestReceiver *dest,
+-                            char *completionTag);
++                            bool sentToRemote, char *completionTag);
+ 
+ static bool is_age_drop(PlannedStmt *pstmt);
+ static void drop_age_extension(DropStmt *stmt);
+@@ -86,19 +87,22 @@ void process_utility_hook_fini(void)
+  * from being thrown, we need to disable the object_access_hook before dropping
+  * the extension.
+  */
+-void ag_ProcessUtility_hook(PlannedStmt *pstmt, const char *queryString,
++static void ag_ProcessUtility_hook(PlannedStmt *pstmt, const char *queryString,
++                            bool readOnlyTree,
+                              ProcessUtilityContext context, ParamListInfo params,
+                              QueryEnvironment *queryEnv, DestReceiver *dest,
+-                             char *completionTag)
++                             bool sentToRemote, char *completionTag)
+ {
+     if (is_age_drop(pstmt))
+         drop_age_extension((DropStmt *)pstmt->utilityStmt);
+     else if (prev_process_utility_hook)
+-        (*prev_process_utility_hook) (pstmt, queryString, context, params,
+-                                      queryEnv, dest, completionTag);
++        (*prev_process_utility_hook) (pstmt, queryString, readOnlyTree, context,
++                                      params, queryEnv, dest, sentToRemote,
++                                      completionTag);
+     else
+-        standard_ProcessUtility(pstmt, queryString, context, params, queryEnv,
+-                                dest, completionTag);
++        standard_ProcessUtility(pstmt, queryString, readOnlyTree, context,
++                                params, queryEnv, dest, sentToRemote,
++                                completionTag);
+ }
+ 
+ static void drop_age_extension(DropStmt *stmt)
+diff --git a/src/backend/catalog/ag_label.c b/src/backend/catalog/ag_label.c
+index 41a11ab..908796b 100644
+--- a/src/backend/catalog/ag_label.c
++++ b/src/backend/catalog/ag_label.c
+@@ -324,7 +324,7 @@ List *get_all_edge_labels_per_graph(EState *estate, Oid graph_oid)
+         if (!HeapTupleIsValid(tuple))
+             break;
+ 
+-        ExecStoreTuple(tuple, slot, InvalidBuffer, false);
++        ExecStoreHeapTuple(tuple, slot, false);
+ 
+         datum = slot_getattr(slot, Anum_ag_label_name, &isNull);
+         label = DatumGetName(datum);
+diff --git a/src/backend/commands/graph_commands.c b/src/backend/commands/graph_commands.c
+index 4216652..65af46e 100644
+--- a/src/backend/commands/graph_commands.c
++++ b/src/backend/commands/graph_commands.c
+@@ -157,7 +157,8 @@ static Oid create_schema_for_graph(const Name graph_name)
+     schema_stmt->schemaElts = list_make1(seq_stmt);
+     schema_stmt->if_not_exists = false;
+     nsp_id = CreateSchemaCommand(schema_stmt,
+-                                 "(generated CREATE SCHEMA command)", -1, -1);
++                                 "(generated CREATE SCHEMA command)",
++                                 false, -1, -1);
+     // CommandCounterIncrement() is called in CreateSchemaCommand()
+ 
+     return nsp_id;
+@@ -219,7 +220,7 @@ static void drop_schema_for_graph(char *graph_name_str, const bool cascade)
+     drop_stmt->missing_ok = false;
+     drop_stmt->concurrent = false;
+ 
+-    RemoveRelations(drop_stmt);
++    RemoveRelations(drop_stmt, "(generated DROP SEQUENCE command)");
+     // CommandCounterIncrement() is called in RemoveRelations()
+ 
+     // DROP SCHEMA `graph_name_str` [ CASCADE ]
+@@ -380,7 +381,7 @@ List *get_graphnames(void)
+             break;
+ 
+         ExecClearTuple(slot);
+-        ExecStoreTuple(tuple, slot, InvalidBuffer, false);
++        ExecStoreHeapTuple(tuple, slot, false);
+ 
+         slot_getallattrs(slot);
+ 
+diff --git a/src/backend/commands/label_commands.c b/src/backend/commands/label_commands.c
+index ead3879..209894e 100644
+--- a/src/backend/commands/label_commands.c
++++ b/src/backend/commands/label_commands.c
+@@ -24,7 +24,7 @@
+ #include "catalog/dependency.h"
+ #include "catalog/namespace.h"
+ #include "catalog/objectaddress.h"
+-#include "catalog/pg_class_d.h"
++#include "catalog/pg_class.h"
+ #include "commands/defrem.h"
+ #include "commands/sequence.h"
+ #include "commands/tablecmds.h"
+@@ -292,7 +292,7 @@ Oid create_label(char *graph_name, char *label_name, char label_type,
+     // create a sequence for the new label to generate unique IDs for vertices
+     schema_name = get_namespace_name(nsp_id);
+     rel_name = gen_label_relation_name(label_name);
+-    seq_name = ChooseRelationName(rel_name, "id", "seq", nsp_id, false);
++    seq_name = ChooseRelationName(rel_name, "id", "seq", nsp_id);
+     seq_range_var = makeRangeVar(schema_name, seq_name, -1);
+     create_sequence_for_label(seq_range_var);
+ 
+@@ -374,9 +374,9 @@ static void create_table_for_label(char *graph_name, char *label_name,
+     wrapper->stmt_location = -1;
+     wrapper->stmt_len = 0;
+ 
+-    ProcessUtility(wrapper, "(generated CREATE TABLE command)",
++    ProcessUtility(wrapper, "(generated CREATE TABLE command)", false,
+                    PROCESS_UTILITY_SUBCOMMAND, NULL, NULL, None_Receiver,
+-                   NULL);
++                   false, NULL);
+     // CommandCounterIncrement() is called in ProcessUtility()
+ }
+ 
+@@ -808,7 +808,7 @@ static void remove_relation(List *qname)
+ 
+     rel = makeRangeVarFromNameList(qname);
+     rel_oid = RangeVarGetRelidExtended(rel, AccessExclusiveLock,
+-                                       RVR_MISSING_OK,
++                                       true, false,
+                                        range_var_callback_for_remove_relation,
+                                        NULL);
+ 
+@@ -862,7 +862,7 @@ static void range_var_callback_for_remove_relation(const RangeVar *rel,
+         !pg_namespace_ownercheck(get_rel_namespace(rel_oid), GetUserId()))
+     {
+         aclcheck_error(ACLCHECK_NOT_OWNER,
+-                       get_relkind_objtype(get_rel_relkind(rel_oid)),
++                       OBJECT_TABLE,
+                        rel->relname);
+     }
+ 
+diff --git a/src/backend/executor/cypher_create.c b/src/backend/executor/cypher_create.c
+index bf349e8..01d2731 100644
+--- a/src/backend/executor/cypher_create.c
++++ b/src/backend/executor/cypher_create.c
+@@ -114,7 +114,7 @@ static void begin_cypher_create(CustomScanState *node, EState *estate,
+             cypher_node->resultRelInfo = makeNode(ResultRelInfo);
+             InitResultRelInfo(cypher_node->resultRelInfo, rel,
+                               list_length(estate->es_range_table), NULL,
+-                              estate->es_instrument);
++                              estate->es_instrument, false);
+ 
+             // Open all indexes for the relation
+             ExecOpenIndices(cypher_node->resultRelInfo, false);
+diff --git a/src/backend/executor/cypher_delete.c b/src/backend/executor/cypher_delete.c
+index dd7860c..da6f74a 100644
+--- a/src/backend/executor/cypher_delete.c
++++ b/src/backend/executor/cypher_delete.c
+@@ -530,7 +530,7 @@ static void check_for_connected_edges(CustomScanState *node)
+                 break;
+             }
+ 
+-            ExecStoreTuple(tuple, slot, InvalidBuffer, false);
++            ExecStoreHeapTuple(tuple, slot, false);
+ 
+             startid = GRAPHID_GET_DATUM(slot_getattr(
+                 slot, Anum_ag_label_edge_table_start_id, &isNull));
+diff --git a/src/backend/executor/cypher_merge.c b/src/backend/executor/cypher_merge.c
+index 0ac4976..ab7aa1b 100644
+--- a/src/backend/executor/cypher_merge.c
++++ b/src/backend/executor/cypher_merge.c
+@@ -126,7 +126,7 @@ static void begin_cypher_merge(CustomScanState *node, EState *estate,
+         cypher_node->resultRelInfo = makeNode(ResultRelInfo);
+         InitResultRelInfo(cypher_node->resultRelInfo, rel,
+                           list_length(estate->es_range_table), NULL,
+-                          estate->es_instrument);
++                          estate->es_instrument, false);
+ 
+         // Open all indexes for the relation
+         ExecOpenIndices(cypher_node->resultRelInfo, false);
+@@ -277,7 +277,7 @@ static void process_simple_merge(CustomScanState *node)
+ 
+         /* setup the scantuple that the process_path needs */
+         econtext->ecxt_scantuple = sss->ss.ss_ScanTupleSlot;
+-        econtext->ecxt_scantuple->tts_isempty = false;
++        econtext->ecxt_scantuple->tts_flags &= ~TTS_FLAG_EMPTY;
+ 
+         process_path(css);
+     }
+@@ -528,8 +528,7 @@ static TupleTableSlot *exec_cypher_merge(CustomScanState *node)
+                                 econtext->ecxt_scantuple->tts_isnull);
+ 
+             // store the heap tuple
+-            ExecStoreTuple(heap_tuple, econtext->ecxt_scantuple, InvalidBuffer,
+-                           false);
++            ExecStoreHeapTuple(heap_tuple, econtext->ecxt_scantuple, false);
+ 
+             /*
+              * make the subquery's projection scan slot be the tuple table we
+diff --git a/src/backend/executor/cypher_set.c b/src/backend/executor/cypher_set.c
+index 6afa2c8..7c7dc06 100644
+--- a/src/backend/executor/cypher_set.c
++++ b/src/backend/executor/cypher_set.c
+@@ -129,7 +129,7 @@ static HeapTuple update_entity_tuple(ResultRelInfo *resultRelInfo,
+     if (lock_result == HeapTupleMayBeUpdated)
+     {
+         ExecStoreVirtualTuple(elemTupleSlot);
+-        tuple = ExecMaterializeSlot(elemTupleSlot);
++        tuple = ExecFetchSlotHeapTuple(elemTupleSlot, true, NULL);
+         tuple->t_self = old_tuple->t_self;
+ 
+         // Check the constraints of the tuple
+@@ -144,7 +144,7 @@ static HeapTuple update_entity_tuple(ResultRelInfo *resultRelInfo,
+                                     &(tuple->t_self), tuple,
+                                     GetCurrentCommandId(true),
+                                     estate->es_crosscheck_snapshot, true, &hufd,
+-                                    &lockmode);
++                                    &lockmode, old_tuple);
+ 
+         if (update_result != HeapTupleMayBeUpdated)
+         {
+diff --git a/src/backend/executor/cypher_utils.c b/src/backend/executor/cypher_utils.c
+index 3558fe6..abe2c39 100644
+--- a/src/backend/executor/cypher_utils.c
++++ b/src/backend/executor/cypher_utils.c
+@@ -75,7 +75,7 @@ ResultRelInfo *create_entity_result_rel_info(EState *estate, char *graph_name,
+     // initialize the resultRelInfo
+     InitResultRelInfo(resultRelInfo, label_relation,
+                       list_length(estate->es_range_table), NULL,
+-                      estate->es_instrument);
++                      estate->es_instrument, false);
+ 
+     // open the parse state
+     ExecOpenIndices(resultRelInfo, false);
+@@ -235,7 +235,7 @@ HeapTuple insert_entity_tuple_cid(ResultRelInfo *resultRelInfo,
+     HeapTuple tuple = NULL;
+ 
+     ExecStoreVirtualTuple(elemTupleSlot);
+-    tuple = ExecMaterializeSlot(elemTupleSlot);
++    tuple = ExecFetchSlotHeapTuple(elemTupleSlot, true, NULL);
+ 
+     /* Check the constraints of the tuple */
+     tuple->t_tableOid = RelationGetRelid(resultRelInfo->ri_RelationDesc);
+diff --git a/src/backend/optimizer/cypher_createplan.c b/src/backend/optimizer/cypher_createplan.c
+index 4144698..6e34c77 100644
+--- a/src/backend/optimizer/cypher_createplan.c
++++ b/src/backend/optimizer/cypher_createplan.c
+@@ -20,7 +20,7 @@
+ #include "postgres.h"
+ 
+ #include "access/sysattr.h"
+-#include "catalog/pg_type_d.h"
++#include "catalog/pg_type.h"
+ #include "nodes/extensible.h"
+ #include "nodes/nodes.h"
+ #include "nodes/pg_list.h"
+diff --git a/src/backend/optimizer/cypher_paths.c b/src/backend/optimizer/cypher_paths.c
+index 0cb537a..d96b609 100644
+--- a/src/backend/optimizer/cypher_paths.c
++++ b/src/backend/optimizer/cypher_paths.c
+@@ -20,7 +20,7 @@
+ #include "postgres.h"
+ 
+ #include "access/sysattr.h"
+-#include "catalog/pg_type_d.h"
++#include "catalog/pg_type.h"
+ #include "nodes/parsenodes.h"
+ #include "nodes/primnodes.h"
+ #include "nodes/relation.h"
+diff --git a/src/backend/parser/ag_scanner.l b/src/backend/parser/ag_scanner.l
+index 6fc9baf..45327d2 100644
+--- a/src/backend/parser/ag_scanner.l
++++ b/src/backend/parser/ag_scanner.l
+@@ -32,6 +32,7 @@
+ 
+ #include "common/string.h"
+ #include "mb/pg_wchar.h"
++#include "utils/datetime.h"
+ 
+ #include "parser/ag_scanner.h"
+ }
+@@ -290,8 +291,6 @@ static uint32 octdigit_value(const char c);
+ 
+ static bool is_high_surrogate(const pg_wchar c);
+ static bool is_low_surrogate(const pg_wchar c);
+-static pg_wchar surrogate_pair_to_codepoint(const pg_wchar hi,
+-                                            const pg_wchar lo);
+ 
+ #define update_location() \
+     do \
+@@ -1153,15 +1152,6 @@ static bool is_low_surrogate(const pg_wchar c)
+     return (c >= 0xDC00 && c <= 0xDFFF);
+ }
+ 
+-// http://www.unicode.org/faq/utf_bom.html#utf16-4
+-static pg_wchar surrogate_pair_to_codepoint(const pg_wchar hi,
+-                                            const pg_wchar lo)
+-{
+-    const pg_wchar surrogate_offset = 0x10000 - (0xD800 << 10) - 0xDC00;
+-
+-    return (hi << 10) + lo + surrogate_offset;
+-}
+-
+ static int _scan_errmsg(const char *msg, const ag_yy_extra *extra)
+ {
+     const char *t = extra->scan_buf + extra->last_loc;
+diff --git a/src/backend/parser/cypher_analyze.c b/src/backend/parser/cypher_analyze.c
+index 57dd06a..9c84371 100644
+--- a/src/backend/parser/cypher_analyze.c
++++ b/src/backend/parser/cypher_analyze.c
+@@ -19,7 +19,7 @@
+ 
+ #include "postgres.h"
+ 
+-#include "catalog/pg_type_d.h"
++#include "catalog/pg_type.h"
+ #include "nodes/makefuncs.h"
+ #include "nodes/nodeFuncs.h"
+ #include "parser/analyze.h"
+@@ -51,7 +51,7 @@ static void build_explain_query(Query *query, Node *explain_node);
+ 
+ static post_parse_analyze_hook_type prev_post_parse_analyze_hook;
+ 
+-static void post_parse_analyze(ParseState *pstate, Query *query);
++static void post_parse_analyze(ParseState *pstate, Query *query, JumbleState *jstate);
+ static bool convert_cypher_walker(Node *node, ParseState *pstate);
+ static bool is_rte_cypher(RangeTblEntry *rte);
+ static bool is_func_cypher(FuncExpr *funcexpr);
+@@ -80,11 +80,11 @@ void post_parse_analyze_fini(void)
+     post_parse_analyze_hook = prev_post_parse_analyze_hook;
+ }
+ 
+-static void post_parse_analyze(ParseState *pstate, Query *query)
++static void post_parse_analyze(ParseState *pstate, Query *query, JumbleState *jstate)
+ {
+     if (prev_post_parse_analyze_hook)
+     {
+-        prev_post_parse_analyze_hook(pstate, query);
++        prev_post_parse_analyze_hook(pstate, query, jstate);
+     }
+ 
+     /*
+@@ -214,7 +214,7 @@ static bool convert_cypher_walker(Node *node, ParseState *pstate)
+         Query *query = (Query *)node;
+ 
+         /*
+-         * QTW_EXAMINE_RTES
++         * QTW_EXAMINE_RTES_BEFORE
+          *     We convert RTE_FUNCTION (cypher()) to RTE_SUBQUERY (SELECT)
+          *     in-place.
+          *
+@@ -226,7 +226,7 @@ static bool convert_cypher_walker(Node *node, ParseState *pstate)
+          * QTW_IGNORE_JOINALIASES
+          *     We are not interested in this.
+          */
+-        flags = QTW_EXAMINE_RTES | QTW_IGNORE_RT_SUBQUERIES |
++        flags = QTW_EXAMINE_RTES_BEFORE | QTW_IGNORE_RT_SUBQUERIES |
+                 QTW_IGNORE_JOINALIASES;
+ 
+         /* recurse on query */
+diff --git a/src/backend/parser/cypher_clause.c b/src/backend/parser/cypher_clause.c
+index e74dcb1..01d9cfe 100644
+--- a/src/backend/parser/cypher_clause.c
++++ b/src/backend/parser/cypher_clause.c
+@@ -24,7 +24,7 @@
+ 
+ #include "postgres.h"
+ 
+-#include "catalog/pg_type_d.h"
++#include "catalog/pg_type.h"
+ #include "miscadmin.h"
+ #include "nodes/nodeFuncs.h"
+ #include "optimizer/var.h"
+@@ -328,6 +328,13 @@ Query *transform_cypher_clause(cypher_parsestate *cpstate,
+     Node *self = clause->self;
+     Query *result;
+ 
++    /* The upstream custom executors write to the local heap directly. */
++    if (is_ag_node(self, cypher_create) || is_ag_node(self, cypher_set) ||
++        is_ag_node(self, cypher_delete) || is_ag_node(self, cypher_merge))
++        ereport(ERROR,
++                (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
++                 errmsg("Cypher write clauses are not supported by this OpenTenBase port")));
++
+     // examine the type of clause and call the transform logic for it
+     if (is_ag_node(self, cypher_return))
+     {
+@@ -2859,7 +2866,7 @@ static RangeTblEntry *transform_RangeFunction(cypher_parsestate *cpstate,
+         }
+ 
+         funcexprs = lappend(funcexprs, newfexpr);
+-        funcnames = lappend(funcnames, FigureColname(fexpr));
++        funcnames = lappend(funcnames, FigureColname(fexpr, pstate->p_sourcetext));
+ 
+         if (coldeflist && r->coldeflist)
+         {
+diff --git a/src/backend/parser/cypher_expr.c b/src/backend/parser/cypher_expr.c
+index 58ba88f..66f7a1f 100644
+--- a/src/backend/parser/cypher_expr.c
++++ b/src/backend/parser/cypher_expr.c
+@@ -25,7 +25,7 @@
+ #include "postgres.h"
+ 
+ #include "miscadmin.h"
+-#include "catalog/pg_type_d.h"
++#include "catalog/pg_type.h"
+ #include "nodes/nodeFuncs.h"
+ #include "optimizer/var.h"
+ #include "parser/parse_coerce.h"
+@@ -425,7 +425,7 @@ static Node *transform_ColumnRef(cypher_parsestate *cpstate, ColumnRef *cref)
+                 targetTypeId = AGTYPEOID;
+ 
+                 if (can_coerce_type(1, &inputTypeId, &targetTypeId,
+-                                    COERCION_EXPLICIT))
++                                    COERCION_EXPLICIT, false))
+                 {
+                     node = coerce_type(pstate, node, inputTypeId, targetTypeId,
+                                        -1, COERCION_EXPLICIT,
+@@ -494,7 +494,7 @@ static bool verify_common_type(Oid common_type, List *exprs)
+         Node *nexpr = (Node *) lfirst(lc);
+         Oid ntype = exprType(nexpr);
+ 
+-        if (!can_coerce_type(1, &ntype, &common_type, COERCION_IMPLICIT))
++        if (!can_coerce_type(1, &ntype, &common_type, COERCION_IMPLICIT, false))
+         {
+             return false;
+         }
+diff --git a/src/backend/parser/cypher_item.c b/src/backend/parser/cypher_item.c
+index 00dba61..0a59ff9 100644
+--- a/src/backend/parser/cypher_item.c
++++ b/src/backend/parser/cypher_item.c
+@@ -46,7 +46,7 @@ TargetEntry *transform_cypher_item(cypher_parsestate *cpstate, Node *node,
+         expr = transform_cypher_expr(cpstate, node, expr_kind);
+ 
+     if (!colname && !resjunk)
+-        colname = FigureColname(node);
++        colname = FigureColname(node, pstate->p_sourcetext);
+ 
+     return makeTargetEntry((Expr *)expr, (AttrNumber)pstate->p_next_resno++,
+                            colname, resjunk);
+diff --git a/src/backend/parser/cypher_keywords.c b/src/backend/parser/cypher_keywords.c
+index 6075030..6911134 100644
+--- a/src/backend/parser/cypher_keywords.c
++++ b/src/backend/parser/cypher_keywords.c
+@@ -24,7 +24,7 @@
+ 
+ #include "postgres.h"
+ 
+-#include "catalog/pg_type_d.h"
++#include "catalog/pg_type.h"
+ #include "common/keywords.h"
+ #include "funcapi.h"
+ 
+diff --git a/src/backend/parser/cypher_parse_agg.c b/src/backend/parser/cypher_parse_agg.c
+index b5654e7..25f4049 100644
+--- a/src/backend/parser/cypher_parse_agg.c
++++ b/src/backend/parser/cypher_parse_agg.c
+@@ -24,7 +24,7 @@
+ 
+ #include "postgres.h"
+ 
+-#include "catalog/pg_constraint.h"
++#include "catalog/pg_constraint_fn.h"
+ #include "nodes/nodeFuncs.h"
+ #include "optimizer/tlist.h"
+ #include "optimizer/var.h"
+diff --git a/src/backend/utils/adt/agtype.c b/src/backend/utils/adt/agtype.c
+index e06a469..959d8c7 100644
+--- a/src/backend/utils/adt/agtype.c
++++ b/src/backend/utils/adt/agtype.c
+@@ -35,8 +35,8 @@
+ 
+ #include "catalog/pg_type.h"
+ #include "catalog/namespace.h"
+-#include "catalog/pg_collation_d.h"
+-#include "catalog/pg_operator_d.h"
++#include "catalog/pg_collation.h"
++#include "catalog/pg_operator.h"
+ #include "funcapi.h"
+ #include "libpq/pqformat.h"
+ #include "miscadmin.h"
+@@ -10259,7 +10259,7 @@ Datum age_percentile_aggtransfn(PG_FUNCTION_ARGS)
+         pgastate->sortstate = tuplesort_begin_datum(FLOAT8OID,
+                                                     Float8LessOperator,
+                                                     InvalidOid, false, work_mem,
+-                                                    NULL, true);
++                                                    true);
+         pgastate->number_of_rows = 0;
+         pgastate->sort_done = false;
+ 
+diff --git a/src/backend/utils/adt/agtype_ops.c b/src/backend/utils/adt/agtype_ops.c
+index c2d40e7..9f7f7c7 100644
+--- a/src/backend/utils/adt/agtype_ops.c
++++ b/src/backend/utils/adt/agtype_ops.c
+@@ -26,7 +26,7 @@
+ #include <math.h>
+ #include <limits.h>
+ 
+-#include "catalog/pg_type_d.h"
++#include "catalog/pg_type.h"
+ 
+ #include "utils/agtype.h"
+ #include "utils/builtins.h"
+diff --git a/src/backend/utils/graph_generation.c b/src/backend/utils/graph_generation.c
+index 30a1a68..7fd36d5 100644
+--- a/src/backend/utils/graph_generation.c
++++ b/src/backend/utils/graph_generation.c
+@@ -108,6 +108,10 @@ Datum create_complete_graph(PG_FUNCTION_ARGS)
+     }
+ 
+ 
++    ereport(ERROR,
++            (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
++             errmsg("graph generation is not supported by this OpenTenBase port")));
++
+     graph_name = PG_GETARG_NAME(0);
+     no_vertices = (int64) PG_GETARG_INT64(1);
+     edge_label_name = PG_GETARG_NAME(2);
+@@ -264,6 +268,10 @@ Datum age_create_barbell_graph(PG_FUNCTION_ARGS)
+         ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                         errmsg("Graph name cannot be NULL")));
+     }
++    ereport(ERROR,
++            (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
++             errmsg("graph generation is not supported by this OpenTenBase port")));
++
+     graph_name = PG_GETARG_NAME(0);
+     graph_name_str = NameStr(*graph_name);
+ 
+diff --git a/src/backend/utils/load/age_load.c b/src/backend/utils/load/age_load.c
+index 99c3eae..671c6fb 100644
+--- a/src/backend/utils/load/age_load.c
++++ b/src/backend/utils/load/age_load.c
+@@ -215,6 +215,10 @@ Datum load_labels_from_file(PG_FUNCTION_ARGS)
+     int32 label_id;
+     bool id_field_exists;
+ 
++    ereport(ERROR,
++            (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
++             errmsg("CSV graph loading is not supported by this OpenTenBase port")));
++
+     if (PG_ARGISNULL(0))
+     {
+         ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+@@ -266,6 +270,10 @@ Datum load_edges_from_file(PG_FUNCTION_ARGS)
+     Oid graph_id;
+     int32 label_id;
+ 
++    ereport(ERROR,
++            (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
++             errmsg("CSV graph loading is not supported by this OpenTenBase port")));
++
+     if (PG_ARGISNULL(0))
+     {
+         ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+diff --git a/src/backend/utils/name_validation.c b/src/backend/utils/name_validation.c
+index 2ee998d..6c48901 100644
+--- a/src/backend/utils/name_validation.c
++++ b/src/backend/utils/name_validation.c
+@@ -19,7 +19,7 @@
+ 
+ #include "postgres.h"
+ 
+-#include "catalog/pg_collation_d.h"
++#include "catalog/pg_collation.h"
+ #include "utils/builtins.h"
+ 
+ #include "utils/name_validation.h"
+diff --git a/src/include/utils/ag_load.h b/src/include/utils/ag_load.h
+index 2c51dc2..049bf34 100644
+--- a/src/include/utils/ag_load.h
++++ b/src/include/utils/ag_load.h
+@@ -27,7 +27,7 @@
+ #include "catalog/dependency.h"
+ #include "catalog/namespace.h"
+ #include "catalog/objectaddress.h"
+-#include "catalog/pg_class_d.h"
++#include "catalog/pg_class.h"
+ #include "commands/defrem.h"
+ #include "commands/sequence.h"
+ #include "commands/tablecmds.h"
+diff --git a/src/include/utils/load/ag_load_edges.h b/src/include/utils/load/ag_load_edges.h
+index eb5463e..279517c 100644
+--- a/src/include/utils/load/ag_load_edges.h
++++ b/src/include/utils/load/ag_load_edges.h
+@@ -35,7 +35,7 @@
+ #include "catalog/dependency.h"
+ #include "catalog/namespace.h"
+ #include "catalog/objectaddress.h"
+-#include "catalog/pg_class_d.h"
++#include "catalog/pg_class.h"
+ #include "commands/defrem.h"
+ #include "commands/sequence.h"
+ #include "commands/tablecmds.h"
+diff --git a/src/include/utils/load/ag_load_labels.h b/src/include/utils/load/ag_load_labels.h
+index 5689c23..524f954 100644
+--- a/src/include/utils/load/ag_load_labels.h
++++ b/src/include/utils/load/ag_load_labels.h
+@@ -35,7 +35,7 @@
+ #include "catalog/dependency.h"
+ #include "catalog/namespace.h"
+ #include "catalog/objectaddress.h"
+-#include "catalog/pg_class_d.h"
++#include "catalog/pg_class.h"
+ #include "commands/defrem.h"
+ #include "commands/sequence.h"
+ #include "commands/tablecmds.h"
+diff --git a/src/include/utils/load/age_load.h b/src/include/utils/load/age_load.h
+index 49eff48..b233814 100644
+--- a/src/include/utils/load/age_load.h
++++ b/src/include/utils/load/age_load.h
+@@ -24,7 +24,7 @@
+ #include "catalog/dependency.h"
+ #include "catalog/namespace.h"
+ #include "catalog/objectaddress.h"
+-#include "catalog/pg_class_d.h"
++#include "catalog/pg_class.h"
+ #include "commands/defrem.h"
+ #include "commands/sequence.h"
+ #include "commands/tablecmds.h"
